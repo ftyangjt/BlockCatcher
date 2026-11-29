@@ -1,0 +1,76 @@
+{
+  "duration_s": 60.000898076,
+  "topics": {
+    "/livox/lidar": {
+      "count": 601,
+      "frame": "livox/lidar",
+      "last_stamp": 1793526982.5895975,
+      "points": 19968
+    },
+    "/livox/imu": {
+      "count": 12002,
+      "frame": "livox_frame",
+      "last_stamp": 1793526982.6946611
+    },
+    "/tf": {
+      "count": 1743
+    },
+    "/glim_ros/points": {
+      "count": 581,
+      "frame": "livox_frame",
+      "last_stamp": 1793526982.4896562,
+      "points": 3259
+    },
+    "/glim_ros/odom": {
+      "count": 581,
+      "frame": "odom",
+      "last_stamp": 1793526982.4896562,
+      "speed": 0.03377677908860379
+    },
+    "/glim_ros/pose_corrected": {
+      "count": 580,
+      "frame": "map",
+      "last_stamp": 1793526982.4896562
+    }
+  },
+  "tf_edges": [
+    [
+      "livox_frame",
+      "livox/lidar"
+    ],
+    [
+      "map",
+      "odom"
+    ],
+    [
+      "odom",
+      "livox_frame"
+    ]
+  ],
+  "pose": {
+    "samples": 580,
+    "first_xyz": [
+      0.0023160564609943125,
+      0.00208846049324581,
+      0.0030250659510742367
+    ],
+    "last_xyz": [
+      0.005431623436101776,
+      0.005310978616930586,
+      -0.0023445476157350265
+    ],
+    "end_displacement_m": 0.0069945786499773675,
+    "max_displacement_m": 0.011745812772288644,
+    "end_rotation_deg": 0.08848183773605649,
+    "xyz_range_m": [
+      0.011095172483455037,
+      0.007484868553962203,
+      0.0112078659934538
+    ],
+    "all_finite": true
+  },
+  "imu": {
+    "mean_acc_g": 0.9948757415211898,
+    "mean_gyro_rad_s": 0.007748773516018705
+  }
+}

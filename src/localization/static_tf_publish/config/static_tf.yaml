@@ -1,0 +1,12 @@
+static_tf:
+  parent_frame: lidar_link
+  child_frame: base_link
+  x: 0.26131
+  y: -0.22339
+  z: 0.25399
+  roll: 0.0
+  pitch: 0.0
+  yaw: 0.0
+  publish_base_odom_tf: true
+  base_odom_frame: base_odom
+  lidar_odom_frame: lidar_odom

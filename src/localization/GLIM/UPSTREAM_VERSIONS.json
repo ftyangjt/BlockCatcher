@@ -1,0 +1,16 @@
+{
+  "updated_on": "2026-11-01",
+  "glim": {
+    "repository": "https://github.com/koide3/glim",
+    "commit": "1a197c999e4865f5cab7c9cd25474128413ebbca",
+    "version": "1.2.2"
+  },
+  "glim_ros2": {
+    "repository": "https://github.com/koide3/glim_ros2",
+    "commit": "4d4ec524ccf1b02aa09b0af2af767ecc54343798",
+    "version": "1.2.2"
+  },
+  "local_source_patches": [
+    "glim/src/glim/viewer/standard_viewer_ui.cpp: use BasicProjectionControl public API for Iridescence 1.0.2 compatibility"
+  ]
+}

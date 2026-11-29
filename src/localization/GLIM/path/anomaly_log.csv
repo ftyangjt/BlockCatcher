@@ -1,0 +1,2 @@
+timestamp,time_s,raw_x,raw_y,raw_z,kf_x,kf_y,kf_z,innovation_norm,anomaly_reasons
+2026-07-06 12:29:13.574,1783312153.575,10.0033,2.2492,0.2941,10.0011,2.2481,0.2951,0.0042,"位置跳变: 0.001m (均值=0.001, std=0.000)"

@@ -1,0 +1,8 @@
+/build/
+/install/
+/log/
+/.deps/
+/.cache/
+__pycache__/
+/.*//config/local/
+/data/
