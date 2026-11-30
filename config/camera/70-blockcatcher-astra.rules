@@ -1,0 +1,2 @@
+# Give the active desktop user access to the Astra Pro depth USB interface.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2bc5", ATTR{idProduct}=="0403", TAG+="uaccess"

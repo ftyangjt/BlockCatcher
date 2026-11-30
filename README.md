@@ -9,7 +9,7 @@
 | small_gicp | 点云配准库 |
 | glim2small_gicp | 将 GLIM 地图配准到已有 PLY 地图，输出目标地图坐标系中的位姿 |
 | static_tf_publish | 发布雷达到底盘的静态 TF |
-| monitor | 浏览器实时位置、轨迹、传感器状态与 CSV 导出 |
+| monitor | 浏览器实时 RGB-D、立方体坐标、GLIM 位姿、轨迹与 CSV 导出 |
 
 建议环境：**Ubuntu 22.04 x86_64 + ROS 2 Humble**。默认构建为 CPU Release，开启可视化与 OpenCV，无需 CUDA。
 
@@ -17,6 +17,9 @@
 - [使用教程](docs/USAGE.md)：配置 MID-360、启动建图、保存地图、回放与重定位。
 - [GLIM 升级记录](docs/GLIM_UPGRADE.md)：固定的上游版本、参数迁移与回退方法。
 - [构建脚本说明](BUILD.md)：系统依赖、日常构建与验证方法。
+- [深度相机](src/drivers/depth_camera_demo/README.md)：配置 RealSense D455 或 Astra Pro 并同时查看 RGB 与深度画面。
+- [立方体实例分割](src/perception/cube_seg/README.md)：运行 ROS 2 分割节点，使用 D455 实时画面或本地图片测试模型。
+- [立方体里程计坐标](src/control/cube_odom/README.md)：结合 GLIM 里程计与 D455 检测，输出 `odom` 坐标系下的位置和可见面的法向量。
 
 依赖配置完成后，在仓库根目录执行：
 

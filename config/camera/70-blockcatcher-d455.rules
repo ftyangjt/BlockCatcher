@@ -1,0 +1,2 @@
+# Give the active desktop user access to the RealSense D455 USB device.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b5c", TAG+="uaccess"

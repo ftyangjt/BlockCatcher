@@ -1,31 +1,102 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlockCatcher · 实时位置</title>
-<style>
-:root{color-scheme:dark;font-family:system-ui,"Noto Sans CJK SC",sans-serif;background:#09111e;color:#e6edf7}*{box-sizing:border-box}body{margin:0;padding:28px;max-width:1600px;margin:auto}header{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:24px}h1{font-size:24px;margin:5px 0}p{color:#91a4bd;font-size:13px;line-height:1.7;margin:5px 0}.brand{color:#65dfbc;letter-spacing:3px;font-size:11px}.badge{padding:8px 13px;border:1px solid #33445c;border-radius:24px;font-size:13px}.good{color:#65dfbc}.bad{color:#ffb586}main{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:18px}.panel{background:#101c2c;border:1px solid #223149;border-radius:16px;overflow:hidden}.toolbar{padding:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h2{font-size:15px;font-weight:600;margin:0}.buttons{display:flex;gap:7px;flex-wrap:wrap}button{background:#192a40;color:#d5e2f2;border:1px solid #34465f;padding:8px 11px;border-radius:7px;cursor:pointer}button:hover{background:#263d57}button.active{color:#65dfbc;border-color:#3e947f}.plot{position:relative;height:570px;background:#0b1523}canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}.overlay{position:absolute;left:18px;top:15px;font-size:12px;color:#92a5bd;pointer-events:none}aside{display:flex;flex-direction:column;gap:16px}.section{padding:20px}.metric{display:flex;justify-content:space-between;align-items:baseline;padding:12px 0;border-bottom:1px solid #223149}.value{font-size:24px;font-variant-numeric:tabular-nums}.unit{font-size:12px;color:#8298b4}.label{color:#91a4bd;font-size:13px}.row{display:flex;justify-content:space-between;margin-top:14px;font-size:13px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:7px}.hint{padding:12px 17px;font-size:12px;color:#8ca1bd;border-top:1px solid #223149}footer{margin-top:18px;color:#7e94b0;font-size:12px}@media(max-width:850px){body{padding:16px}main{grid-template-columns:1fr}.plot{height:420px}aside{display:grid;grid-template-columns:1fr 1fr}}@media(max-width:520px){aside{grid-template-columns:1fr}.plot{height:360px}header{align-items:start}.value{font-size:21px}}
-</style></head><body>
-<header><div><div class="brand">BLOCKCATCHER / LIVE</div><h1>实时位置监测</h1><p>GLIM 相对位置 · XY 平面轨迹</p></div><div id="connection" class="badge bad">正在连接…</div></header>
-<main><section class="panel"><div class="toolbar"><h2>运动轨迹 <span class="unit">/ 米</span></h2><div class="buttons"><button id="follow" class="active">跟随位置</button><button id="reset">重置视角</button><button id="clear">清空轨迹</button><button id="export">导出 CSV</button></div></div><div class="plot"><canvas id="canvas" aria-label="实时 XY 位置轨迹"></canvas><div id="plotStatus" class="overlay">等待定位数据</div></div><div class="hint">滚轮缩放 · 拖动平移 · 箭头表示朝向 · 清空轨迹仅影响本页面</div></section>
-<aside><section class="panel section"><h2>当前位置</h2><div class="metric"><span class="label">X</span><span><b id="x" class="value">—</b> <span class="unit">m</span></span></div><div class="metric"><span class="label">Y</span><span><b id="y" class="value">—</b> <span class="unit">m</span></span></div><div class="metric"><span class="label">Z</span><span><b id="z" class="value">—</b> <span class="unit">m</span></span></div><div class="metric"><span class="label">航向角</span><span><b id="yaw" class="value">—</b> <span class="unit">°</span></span></div><p id="frame">坐标系：等待数据</p></section><section class="panel section"><h2>数据状态</h2><div class="row"><span>雷达点云</span><span id="lidar" class="bad">等待</span></div><div class="row"><span>IMU</span><span id="imu" class="bad">等待</span></div><div class="row"><span>GLIM 位姿</span><span id="pose" class="bad">等待</span></div><div class="row"><span class="label">位姿接收间隔</span><span id="age">—</span></div><div class="row"><span class="label">消息时间延迟¹</span><span id="latency">—</span></div><div class="row"><span class="label">服务运行时间</span><span id="uptime">—</span></div><div class="row"><span class="label">轨迹点数</span><span id="count">0</span></div><p>¹ 使用雷达电脑时钟计算。不同设备的时钟偏差可能影响该数值。</p></section></aside></main>
-<footer>原点为本次 GLIM 启动建立的地图原点，重启后可能变化。轨迹保留在当前浏览器页面，最多 20,000 点；页面刷新会清空。</footer>
-<script>
-'use strict';
-const $=id=>document.getElementById(id),canvas=$('canvas'),ctx=canvas.getContext('2d');
-let points=[],latest=null,lastSeq=-1,run=null,lastFrame=null,lastStamp=null,connected=false,receivedAt=0,snapshot=null,segment=0;
-let scale=65,center={x:0,y:0},follow=true,drag=null;
-function followStyle(){$('follow').classList.toggle('active',follow)}
-function project(p,w,h){return [w/2+(p.x-center.x)*scale,h/2-(p.y-center.y)*scale]}
-function draw(){const r=canvas.getBoundingClientRect(),w=r.width,h=r.height,dpr=devicePixelRatio||1;if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)}ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
-if(follow&&latest)center={x:latest.x,y:latest.y};
-const base=10**Math.floor(Math.log10(85/scale)),step=[1,2,5,10].map(v=>v*base).find(v=>v*scale>=65);
-ctx.font='11px system-ui';ctx.lineWidth=1;for(let x=Math.floor((center.x-w/2/scale)/step)*step;x<center.x+w/2/scale;x+=step){const px=project({x,y:0},w,h)[0];ctx.strokeStyle=Math.abs(x)<step*.01?'#405570':'#1b2b40';ctx.beginPath();ctx.moveTo(px,0);ctx.lineTo(px,h);ctx.stroke();ctx.fillStyle='#7288a3';ctx.fillText(x.toFixed(Math.max(0,-Math.floor(Math.log10(step)))),px+4,h-12)}
-for(let y=Math.floor((center.y-h/2/scale)/step)*step;y<center.y+h/2/scale;y+=step){const py=project({x:0,y},w,h)[1];ctx.strokeStyle=Math.abs(y)<step*.01?'#405570':'#1b2b40';ctx.beginPath();ctx.moveTo(0,py);ctx.lineTo(w,py);ctx.stroke();ctx.fillStyle='#7288a3';ctx.fillText(y.toFixed(Math.max(0,-Math.floor(Math.log10(step)))),8,py-5)}
-ctx.strokeStyle='#5cdabb';ctx.lineWidth=2;ctx.beginPath();let previous=null;for(const p of points){const [x,y]=project(p,w,h);if(previous!==p.segment)ctx.moveTo(x,y);else ctx.lineTo(x,y);previous=p.segment}ctx.stroke();
-const online=connected&&Date.now()-receivedAt<2000&&snapshot?.status.pose.online;
-if(latest){const [x,y]=project(latest,w,h);ctx.save();ctx.translate(x,y);ctx.rotate(-latest.yaw*Math.PI/180);ctx.fillStyle=online?'#72f5d0':'#ffb586';ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=online?16:0;ctx.beginPath();ctx.moveTo(16,0);ctx.lineTo(-10,-8);ctx.lineTo(-6,0);ctx.lineTo(-10,8);ctx.closePath();ctx.fill();ctx.restore()}
-ctx.fillStyle='#91a4bd';ctx.fillText('X →   Y ↑',w-75,22);$('plotStatus').textContent=online?'实时定位 · 网格 '+step.toPrecision(2)+' m':latest?'定位数据已中断 · 保留最后位置':'等待定位数据';}
-function update(){const fresh=connected&&Date.now()-receivedAt<2000;$('connection').textContent=fresh?'● 已连接':'● 连接中断 / 重连中';$('connection').className='badge '+(fresh?'good':'bad');for(const key of ['lidar','imu','pose']){const s=snapshot?.status[key],on=fresh&&s?.online;$(key).textContent=on?s.hz.toFixed(1)+' Hz':s?.age_s!=null?'数据中断':'等待数据';$(key).className=on?'good':'bad'}
-if(snapshot){const extra=(Date.now()-receivedAt)/1000;$('age').textContent=snapshot.status.pose.age_s==null?'—':(snapshot.status.pose.age_s+extra).toFixed(2)+' s';$('latency').textContent=snapshot.stamp_age_s==null?'—':(snapshot.stamp_age_s+extra).toFixed(2)+' s';$('uptime').textContent=Math.floor(snapshot.uptime_s/60)+' 分 '+Math.floor(snapshot.uptime_s%60)+' 秒'}$('count').textContent=points.length;draw()}
-function connect(){const ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');ws.onopen=()=>{connected=true;segment++};ws.onmessage=e=>{const s=JSON.parse(e.data);receivedAt=Date.now();snapshot=s;if(run!==s.run_id){if(run!==null){points=[];latest=null}run=s.run_id;lastSeq=-1;lastFrame=null;lastStamp=null;segment++}if(s.pose&&s.seq!==lastSeq){const p=s.pose;if(lastFrame!==p.frame||(lastStamp!==null&&(p.stamp<lastStamp||p.stamp-lastStamp>2)))segment++;if(lastStamp!==null&&p.stamp<lastStamp)points=[];lastFrame=p.frame;lastStamp=p.stamp;latest=p;points.push({...p,segment});if(points.length>20000)points.shift();lastSeq=s.seq;for(const k of ['x','y','z','yaw'])$(k).textContent=p[k].toFixed(3);$('frame').textContent='坐标系：'+p.frame}update()};ws.onclose=()=>{connected=false;update();setTimeout(connect,1500)};ws.onerror=()=>ws.close()}
-$('follow').onclick=()=>{follow=!follow;followStyle();draw()};$('reset').onclick=()=>{scale=65;center=latest?{x:latest.x,y:latest.y}:{x:0,y:0};follow=true;followStyle();draw()};$('clear').onclick=()=>{points=[];segment++;update()};$('export').onclick=()=>{const csv='timestamp_s,x_m,y_m,z_m,yaw_deg,frame,segment\n'+points.map(p=>[p.stamp,p.x,p.y,p.z,p.yaw,JSON.stringify(p.frame),p.segment].join(',')).join('\n');const url=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='blockcatcher_trajectory_'+new Date().toISOString().replaceAll(':','-')+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
-canvas.onwheel=e=>{e.preventDefault();scale=Math.max(.1,Math.min(10000,scale*Math.exp(-e.deltaY*.001)));draw()};canvas.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,cx:center.x,cy:center.y};canvas.setPointerCapture(e.pointerId);follow=false;followStyle()};canvas.onpointermove=e=>{if(!drag)return;center={x:drag.cx-(e.clientX-drag.x)/scale,y:drag.cy+(e.clientY-drag.y)/scale};draw()};canvas.onpointerup=canvas.onpointercancel=()=>drag=null;window.onresize=draw;setInterval(update,250);connect();draw();
-</script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Live D455 perception and GLIM odometry for BlockCatcher.">
+  <title>BlockCatcher · Perception &amp; odometry</title>
+  <link rel="stylesheet" href="/assets/dashboard.css">
+  <script src="/assets/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <div class="brand"><span class="mark" aria-hidden="true"></span>BlockCatcher</div>
+      <span class="connection" id="connection" role="status"><i></i><span>Connecting</span></span>
+    </div>
+  </header>
+
+  <main class="shell">
+    <h1>Perception &amp; odometry</h1>
+    <div class="status-grid" aria-label="Input and processing status">
+      <div class="status-card"><span>D455 RGB-D</span><strong id="camera-status">Waiting</strong><small id="camera-detail">RGB and aligned depth</small></div>
+      <div class="status-card"><span>Cube segmentation</span><strong id="model-status">Waiting</strong><small id="model-detail">YOLO26</small></div>
+      <div class="status-card"><span>GLIM localization</span><strong id="glim-status">Waiting</strong><small id="glim-detail">Odometry and map pose</small></div>
+      <div class="status-card"><span>Cube odom positions</span><strong id="transform-status">Waiting</strong><small id="transform-detail">Camera-to-odom TF</small></div>
+    </div>
+
+    <div class="workspace">
+      <section class="panel vision" aria-labelledby="vision-title">
+        <div class="panel-head">
+          <div><h2 id="vision-title">Camera streams</h2><p>RealSense D455</p></div>
+          <div class="segmented" role="group" aria-label="Color view">
+            <button type="button" id="show-overlay" aria-pressed="true">Segmentation</button>
+            <button type="button" id="show-rgb" aria-pressed="false">RGB</button>
+          </div>
+        </div>
+        <div class="feeds">
+          <figure>
+            <div class="viewport">
+              <img id="color-image" alt="Live camera color or segmentation view" hidden>
+              <div class="empty" id="color-empty">Waiting for segmentation</div>
+            </div>
+            <figcaption><span id="color-caption">Segmentation overlay</span><span id="color-meta">—</span></figcaption>
+          </figure>
+          <figure>
+            <div class="viewport">
+              <img id="depth-image" alt="Live depth aligned to the color stream" hidden>
+              <div class="empty" id="depth-empty">Waiting for depth</div>
+            </div>
+            <figcaption><span>Aligned depth</span><span id="depth-meta">—</span></figcaption>
+          </figure>
+        </div>
+        <div class="feed-foot"><span>Depth scale</span><span class="ramp" aria-hidden="true"></span><span>Near to <span id="depth-limit">6</span> m</span></div>
+      </section>
+
+      <section class="panel localization" aria-labelledby="pose-title">
+        <div class="panel-head">
+          <div><h2 id="pose-title">GLIM pose</h2><p id="pose-frame">Waiting for localization</p></div>
+          <button type="button" class="secondary" id="export" disabled>Export CSV</button>
+        </div>
+        <dl class="pose-grid">
+          <div><dt>X <small>m</small></dt><dd id="pose-x">—</dd></div>
+          <div><dt>Y <small>m</small></dt><dd id="pose-y">—</dd></div>
+          <div><dt>Z <small>m</small></dt><dd id="pose-z">—</dd></div>
+          <div><dt>Roll <small>°</small></dt><dd id="pose-roll">—</dd></div>
+          <div><dt>Pitch <small>°</small></dt><dd id="pose-pitch">—</dd></div>
+          <div><dt>Yaw <small>°</small></dt><dd id="pose-yaw">—</dd></div>
+        </dl>
+        <div class="trajectory">
+          <canvas id="plot" tabindex="0" aria-label="GLIM XY trajectory in meters. Scroll to zoom and drag to pan."></canvas>
+          <span class="plot-label">XY trajectory</span>
+          <span id="grid-label"></span>
+        </div>
+        <div class="plot-controls" role="group" aria-label="Trajectory controls">
+          <button type="button" id="follow" aria-pressed="true">Follow</button>
+          <button type="button" id="reset">Reset view</button>
+          <button type="button" id="clear">Clear trail</button>
+        </div>
+        <dl class="sensor-strip">
+          <div><dt>LiDAR</dt><dd id="lidar">Waiting</dd></div>
+          <div><dt>IMU</dt><dd id="imu">Waiting</dd></div>
+        </dl>
+      </section>
+    </div>
+
+    <section class="panel detections" aria-labelledby="detections-title">
+      <div class="panel-head">
+        <div><h2 id="detections-title">Cube detections <span id="cube-count" class="count">0</span></h2>
+          <p id="detection-detail">Waiting for detections</p></div>
+        <span class="units">XYZ in meters</span>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th scope="col">Cube</th><th scope="col">Confidence</th><th scope="col">Camera XYZ</th><th scope="col">Odom XYZ</th><th scope="col">Face normal</th></tr></thead>
+          <tbody id="cube-rows"><tr><td colspan="5" class="table-empty">Waiting for the segmentation node.</td></tr></tbody>
+        </table>
+      </div>
+      <p class="table-note">Positions describe visible surfaces. A face normal indicates partial orientation.</p>
+    </section>
+  </main>
+</body>
+</html>
