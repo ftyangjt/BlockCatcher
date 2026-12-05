@@ -1,50 +1,84 @@
 # 使用教程
 
-以下以单台 Livox MID-360、CPU 建图为例。先完成[环境安装与编译](INSTALL.md)。雷达 IP、安装外参和地图路径必须换成自己的数据。
+以下以单台 Livox MID-360、CPU 建图为例。先安装依赖并构建工作区，再核对雷达 IP、外参和地图路径。[环境安装与编译](INSTALL.md)
 
 ## tmux 一键启动（已完成本地配置）
 
+先按下文核对 MID-360 网络和 GLIM CPU 配置。连接 D455，关闭其他占用相机的程序，
+并准备 YOLO 的 OpenVINO 运行环境。[相机与分割依赖](../src/perception/cube_seg/README.md)
+
 ```bash
-bash scripts/start_tmux.sh
+./start.sh
 ```
 
-首次使用需安装 `sudo apt-get install tmux python3-aiohttp`。脚本创建 `blockcatcher` 会话，`lidar` 窗口运行雷达驱动；收到 `/livox/lidar` 和 `/livox/imu` 实际消息后，`glim` 窗口启动 GLIM。等待数据超过 30 秒会报错，输出保留在窗口内。再次启动会复用已有会话，并为旧会话补上 `monitor` 网页窗口。
+雷达通过 `eno1` 上的 `192.168.1.50/24` 通信。ROS 默认只在本机运行，使用域 `42`。[有线网络配置](NETWORK.md)
 
-默认使用 `config/local/MID360_config.json` 和 `config/local/glim_cpu`。当前 GLIM 执行实时里程计和建图，未加载已有地图执行重定位。地图在正常退出后保存到 `data/dump_时间戳`，具体路径显示在 GLIM 窗口。
+脚本创建 `blockcatcher` 会话，打开 `lidar`、`glim`、`static_tf`、`yolo` 和 `monitor` 窗口。
+`static_tf` 窗口发布 `livox/lidar → d455_depth_optical_frame` 的安装名义值。
+`yolo` 窗口中的 D455 节点打开相机后，从设备读取并发布 `d455_depth_optical_frame → d455_color_optical_frame` 的出厂外参。
+`yolo` 窗口启动 D455 采集和 `nano640` 分割，结果可在网页查看。
+收到 `/livox/lidar` 和 `/livox/imu` 消息后启动 GLIM。等待超过 30 秒时，可在
+`glim` 窗口查看错误。再次执行启动命令会复用已有会话，并补齐缺少的
+`static_tf`、`yolo` 和 `monitor` 窗口。D455 打开失败时可在 `yolo` 窗口查看错误。
+
+MID-360 和 GLIM 使用下文的默认配置或对应的本机覆盖。当前 GLIM 执行实时里程计和建图，未加载已有地图执行重定位。地图在正常退出后保存到 `data/dump_时间戳`，具体路径显示在 GLIM 窗口。
 
 - `Ctrl+B` 后按 `W`：选择窗口。
 - `Ctrl+B` 后按 `D`：离开会话，节点继续运行。
-- `bash scripts/start_tmux.sh --detach`：直接后台启动。
-- `bash scripts/start_tmux.sh attach`：重新进入会话。
-- `bash scripts/start_tmux.sh stop`：先正常退出 GLIM 并等待保存，再停止雷达、关闭会话。若 45 秒仍未保存完毕，保留会话供检查。
+- `./start.sh --detach`：直接后台启动。
+- `./start.sh attach`：重新进入会话。
+- `./start.sh stop`：先正常退出 GLIM 并等待保存，再停止雷达、静态 TF、YOLO 检测与网页服务。若 45 秒仍未保存完毕，保留会话供检查。
 
 GLIM 会在启动后静止初始化约 3 秒。若窗口显示进程已退出，先查看错误，再用 `stop` 关闭旧会话后重新启动。
 
+默认启动和网页使用 `config/defaults/building_spots.yaml`，有本机副本时优先使用 `config/local/building_spots.yaml`。点位节点在 `/cube_seg/slot_states` 发布 A–J 建塔区域的占用状态。
+将 `BLOCKCATCHER_SLOTS_CONFIG` 指向自定义点位配置，可用固定点位模式启动新会话。
+[点位配置与状态话题](../src/perception/cube_odom/README.md#建塔区域占用检测)
+
 ## 远程实时位置页面
 
-一键启动后，`monitor` 窗口自动运行网页服务，默认地址 `http://127.0.0.1:8080`。
+一键启动后，`monitor` 窗口运行网页服务，默认地址 `http://127.0.0.1:8080`。
 
 在远程电脑的终端运行（主机名或 IP 替换为实际 SSH 地址；非默认 SSH 端口增加 `-p 端口`）：
 
 ```bash
-ssh -N -L 8080:127.0.0.1:8080 dogtwin@192.168.5.100
+ssh -N -L 8080:127.0.0.1:8080 USER@ROBOT_HOST
 ```
 
 保持该终端连接，在远程电脑浏览器打开 **http://localhost:8080**。如果本地 8080 已被占用，将命令左侧端口改为 `18080`，然后打开 `http://localhost:18080`。也可用 VS Code 远程窗口的“端口”面板转发远端 `8080`。
 
-页面显示 D455 彩色画面、对齐深度、YOLO 分割、立方体相机和里程计坐标、可见面法向量，以及 GLIM 的 XYZ、姿态和 XY 轨迹。可切换 RGB 与分割画面。轨迹支持拖动、缩放、跟随、清空及导出 CSV，最多在当前浏览器页面保留 20,000 点。
+页面显示 D455 彩色画面、对齐深度、YOLO 分割、立方体相机和地图坐标、可见面法向量，以及 GLIM 的 XYZ、姿态和 XY 轨迹。可切换 RGB 与分割画面。轨迹支持拖动、缩放、跟随、清空及导出 CSV，最多在当前浏览器页面保留 20,000 点。
 
-轨迹优先使用 GLIM 的 `odom` 位姿，并在只有校正位姿时显示 `map` 坐标系。页面标注当前坐标系。立方体的 `odom` 坐标依赖 GLIM 和已标定的相机 TF，启动方法见[立方体里程计坐标](../src/control/cube_odom/README.md)。D455 和分割节点的启动方法见[立方体实例分割](../src/perception/cube_seg/README.md)。
+「建塔区域」按 `map` 坐标显示 L1、L2 和 A–J。状态来自 `/cube_seg/slot_states`，
+点击区域可查看底面中心与实测方块表面的 XYZ。两秒内无新确认时，该区域会标为「已过期」，
+新会话中尚未确认的区域显示「待观测」。
+
+轨迹优先显示 GLIM 的 `map` 校正位姿。网页从 `yolo` 窗口启动的节点获取 D455 图像和检测结果。
+方块转换节点用相机外参和 `/glim_ros/pose_corrected` 输出立方体的 `map` 坐标。
+[立方体地图坐标](../src/perception/cube_odom/README.md)
 
 单独启动网页：
 
 ```bash
-bash scripts/start_monitor.sh
+bash scripts/nodes/start_monitor.sh
 # 自定义端口：
-bash scripts/start_monitor.sh --port 8081
+bash scripts/nodes/start_monitor.sh --port 8081
 ```
 
 服务默认只监听回环地址，SSH 转发即可远程访问。使用其他相机驱动时，可通过 `--rgb-topic` 和 `--depth-topic` 指定彩色图像与对齐深度的话题。网页提供只读监测。
+
+## 立方体分割
+
+构建 `cube_seg` 并安装 OpenVINO 后，可以单独运行分割验证输入与输出。
+桌面演示需要图形会话和空闲的 D455。第二条命令用仓库自带图片生成叠加图，适合无相机、无桌面的环境。
+
+```bash
+./scripts/nodes/start_cube_seg_demo.sh
+./scripts/nodes/start_cube_seg_demo.sh image:=src/perception/cube_seg/demo/cubes.png output:=/tmp/cubes-overlay.png
+```
+
+默认模型使用 640 × 640 的 INT8 YOLO26n-seg。使用现有 ROS 相机驱动时，可把节点接入
+彩色图、对齐深度和相机标定话题。[分割依赖、话题和模型选项](../src/perception/cube_seg/README.md)
 
 ## 1. 每个终端的准备
 
@@ -52,44 +86,35 @@ bash scripts/start_monitor.sh --port 8081
 
 ```bash
 cd ~/workspaces/BlockCatcher
-source scripts/env.sh
+source scripts/env_wired.sh
+source scripts/config.sh
 ```
 
-如果更换了克隆位置，请相应修改第一行路径。多终端或多电脑通信时，使用相同的 `ROS_DOMAIN_ID`，并确认没有意外开启 `ROS_LOCALHOST_ONLY=1`。
+如果更换了克隆位置，请相应修改第一行路径。其他网络环境可加载 `scripts/env.sh`，并为所有参与通信的节点设置相同的 `ROS_DOMAIN_ID`。
 
-## 2. 创建独立的 CPU 配置
+## 2. 核对默认配置和本机覆盖
 
-仓库原始 `config.json` 默认指向 GPU 模块，不能直接用于当前 CPU 构建。复制完整配置目录，再切换三个后端配置：
+`config/defaults/` 随源码提供 GLIM CPU 基线、MID-360 和 Fast DDS 模板、D455 安装名义外参以及建塔区域示例。启动脚本优先读取 `config/local/` 下同名的文件或目录。该目录由 Git 忽略，保存本机网络、外参与场地点位。
+
+只复制需要修改的配置。GLIM 使用整目录覆盖，请复制完整的 `glim_cpu/` 后再编辑。
 
 ```bash
 mkdir -p config/local
-cp -r src/localization/GLIM/src/glim/config config/local/glim_cpu
-cp src/drivers/livox_ros_driver2/src/config/MID360_config.json config/local/MID360_config.json
-cp src/localization/static_tf_publish/config/static_tf.yaml config/local/static_tf.yaml
-
-python3 - <<'PY'
-from pathlib import Path
-p = Path('config/local/glim_cpu/config.json')
-s = p.read_text()
-for module in ('odometry', 'sub_mapping', 'global_mapping'):
-    s = s.replace(f'config_{module}_gpu.json', f'config_{module}_cpu.json')
-p.write_text(s)
-p = Path('config/local/glim_cpu/config_ros.json')
-s = p.read_text().replace('"livo/imu"', '"livox_frame"')
-s = s.replace('"acc_scale": 9.7949', '"acc_scale": 9.80665')
-p.write_text(s)
-PY
+cp -an config/defaults/glim_cpu config/local/
+cp -n config/defaults/d455_static_tf.yaml config/local/
+cp -n config/defaults/building_spots.yaml config/local/
 ```
 
-以上操作只在首次配置时执行。重新复制会覆盖自己的参数，后续直接编辑 `config/local` 中的文件。这些文件带注释，GLIM 使用的解析器支持注释，请勿直接交给标准 `json.load()` 解析。
+D455 安装位置标定后，更新 `config/local/d455_static_tf.yaml` 中的平移和四元数 `[qx, qy, qz, qw]`。单独启动相机静态 TF 时，可运行 `bash scripts/nodes/start_d455_static_tf.sh`，或在命令后传入配置文件路径。
 
-检查以下配置：
+GLIM 配置支持注释，编辑时应保留其格式。检查以下内容。
 
 | 文件 | 需要确认的内容 |
 |---|---|
-| `config/local/glim_cpu/config_ros.json` | 点云话题 `/livox/lidar`、IMU 话题 `/livox/imu`、雷达帧 `livox/lidar`、IMU 帧 `livox_frame`，以及加速度缩放 `acc_scale` |
-| `config/local/glim_cpu/config_sensors.json` | 雷达与 IMU 的外参 `T_lidar_imu`、噪声参数、逐点时间设置 |
-| `config/local/glim_cpu/config_preprocess.json` | 距离过滤、降采样等参数，按场景调整 |
+| `config/defaults/glim_cpu/config.json` | 里程计、子地图和全局建图均使用 CPU 后端 |
+| `config/defaults/glim_cpu/config_ros.json` | 点云话题 `/livox/lidar`、IMU 话题 `/livox/imu`、雷达帧 `livox/lidar`、IMU 帧 `livox_frame`，以及加速度缩放 `acc_scale` |
+| `config/defaults/glim_cpu/config_sensors.json` | 雷达与 IMU 的外参 `T_lidar_imu`、噪声参数、逐点时间设置 |
+| `config/defaults/glim_cpu/config_preprocess.json` | 距离过滤、降采样等参数，按场景调整 |
 
 `T_lidar_imu` 的数组顺序为平移和四元数 `[x,y,z,qx,qy,qz,qw]`。仓库参数来自原设备，应结合自己的硬件规格和标定结果确认。MID-360 原始加速度通常以 g 为单位，教程设 `acc_scale=9.80665`；若使用已转换为 m/s² 的其他驱动或录制数据，应设为 `1.0`。
 
@@ -97,13 +122,21 @@ PY
 
 用网线连接雷达，为电脑对应的有线网卡设置与雷达相同网段的固定地址。推荐在 Ubuntu“设置 → 网络 → 有线 → IPv4 → 手动”中设置，避免误改其他接口。
 
-仓库示例使用电脑 `192.168.1.50/24`、雷达 `192.168.1.3`。它们只是示例，雷达实际地址以自己的设备为准。检查网卡地址：
+仓库的本机配置使用电脑 `192.168.1.50/24` 和雷达 `192.168.1.51`。
+请使用自己设备的地址，并用以下命令检查网卡。
 
 ```bash
 ip -br addr
 ```
 
-编辑 `config/local/MID360_config.json`：
+复制模板，再编辑 `config/local/MID360_config.json`。
+
+```bash
+mkdir -p config/local
+cp -n config/defaults/MID360_config.json config/local/
+```
+
+启用远程 ROS 且有线地址与示例不同时，将 `config/defaults/fastdds-wired.xml` 复制到 `config/local/` 并更新接口地址。雷达配置需核对以下字段。
 
 - `MID360.host_net_info` 中的 `cmd_data_ip`、`push_msg_ip`、`point_data_ip`、`imu_data_ip` 均填写电脑有线网卡 IP。
 - `lidar_configs[0].ip` 填写雷达实际 IP。
@@ -113,7 +146,7 @@ ip -br addr
 
 ## 4. 启动雷达驱动
 
-完成本地 JSON 配置后，可在仓库目录执行 `bash scripts/start_lidar.sh` 启动驱动；也可用第一个参数指定其他配置文件。
+完成本地 JSON 配置后，可在仓库目录执行 `bash scripts/nodes/start_lidar.sh` 启动驱动；也可用第一个参数指定其他配置文件。
 
 终端 A：
 
@@ -143,20 +176,20 @@ ros2 topic hz /livox/imu
 
 ## 5. 启动 GLIM 建图
 
-已配置好本地 CPU 参数时，可直接执行 `bash scripts/start_glim.sh`。脚本默认使用 `config/local/glim_cpu`，每次正常退出保存到带时间戳的独立目录；第一个参数可指定配置目录，第二个参数可指定保存目录。
+已配置好本地 CPU 参数时，可直接执行 `bash scripts/nodes/start_glim.sh`。脚本会选用本机覆盖或 `config/defaults/glim_cpu`，每次正常退出保存到带时间戳的独立目录；第一个参数可指定配置目录，第二个参数可指定保存目录。
 
 终端 B：
 
 ```bash
 mkdir -p data
 ros2 run glim_ros glim_rosnode --ros-args \
-  -p config_path:="$PWD/config/local/glim_cpu" \
+  -p config_path:="$(blockcatcher_config glim_cpu)" \
   -p dump_path:="$PWD/data/dump"
 ```
 
-启动后先让雷达静止完成初始化，再开始移动。默认启用 GLIM 图形查看器，需要有效的桌面/OpenGL 环境。
+启动后先让雷达静止完成初始化，再开始移动。仓库的本地 CPU 配置只加载 ROS 发布扩展，可在无桌面的环境运行。
 
-若在无桌面的服务器运行，编辑 `config/local/glim_cpu/config_ros.json`，将 `extension_modules` 改成：
+沿用其他配置在无桌面的服务器运行时，把 `extension_modules` 设为：
 
 ```json
 "extension_modules": ["librviz_viewer.so"]
@@ -182,13 +215,15 @@ ros2 topic echo /glim_ros/pose_corrected --once
 
 可执行 `rviz2`，设置 Fixed Frame 为 `map`，添加 PointCloud2、TF、Odometry 等显示项。地图话题使用 transient-local QoS；看不到历史地图时检查 RViz 订阅的 Durability。
 
+里程计诊断脚本把 CSV 和轨迹图写入 `data/glim_diagnostics/path/`，打点 YAML 写入 `data/glim_diagnostics/points/`。
+
 完成建图后，对 GLIM 终端按一次 Ctrl+C，等待优化和保存完成。`glim_rosnode` 会在正常退出时把地图 dump 写入 `dump_path`。不要直接强制杀死进程。dump 是 GLIM 地图目录，**不是一个 PLY 文件**。
 
 查看保存结果：
 
 ```bash
 ros2 run glim_ros offline_viewer "$PWD/data/dump" \
-  --config_path "$PWD/config/local/glim_cpu"
+  --config_path "$(blockcatcher_config glim_cpu)"
 ```
 
 也可以打开地图编辑器：
@@ -200,6 +235,13 @@ ros2 run glim_ros map_editor "$PWD/data/dump"
 工具选项可通过 `--help` 查看。首次运行与退出后的保存行为需要在自己的图形/硬件环境确认。
 
 ## 6. 可选：发布雷达到底盘的静态 TF
+
+先复制包自带的底盘配置示例，再填写实际标定值。
+
+```bash
+mkdir -p config/local
+cp -n src/localization/static_tf_publish/config/static_tf.yaml config/local/static_tf.yaml
+```
 
 仅建图可以先跳过本节。需要底盘坐标系时，编辑 `config/local/static_tf.yaml`，填入实际标定值，例如字段结构为：
 
@@ -231,7 +273,9 @@ ros2 launch static_tf_publish static_tf_publish.launch.py \
 
 ## 7. 可选：用已有 PLY 地图重定位
 
-准备已有的目标 PLY 点云文件，例如 `data/target.ply`。仓库没有提供通用目标地图，需自行采集或导出；GLIM dump 目录不能直接填到 `target_ply_path`。
+此流程需要工作区另行安装旧版配准包 `glim2small_gicp`。可先运行
+`ros2 pkg prefix glim2small_gicp` 确认可用，再准备目标 PLY 点云文件，
+例如 `data/target.ply`。使用 GLIM dump 时，先从查看器导出 PLY。
 
 保持驱动和 GLIM 运行，在另一终端执行：
 
@@ -284,7 +328,7 @@ ros2 bag record -o data/livox_record /livox/lidar /livox/imu
 
 ```bash
 ros2 run glim_ros glim_rosnode --ros-args \
-  -p config_path:="$PWD/config/local/glim_cpu" \
+  -p config_path:="$(blockcatcher_config glim_cpu)" \
   -p use_sim_time:=true \
   -p dump_path:="$PWD/data/replay_dump"
 ```

@@ -10,34 +10,21 @@
 
 ## 2. 安装 ROS 2 Humble
 
-如果 `/opt/ros/humble/setup.bash` 已存在，可跳过 ROS 软件源配置，但仍需执行第 3 节安装项目依赖。
+首次安装按 ROS 2 官方的 Ubuntu 指南配置软件源并安装 Humble Desktop。
+已有 `/opt/ros/humble/setup.bash` 时，可直接安装项目依赖。[ROS 2 Humble 的 Ubuntu 安装指南](https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debs.html)
 
 ```bash
 sudo apt update
-sudo apt install -y locales software-properties-common curl gnupg ca-certificates
-sudo locale-gen en_US en_US.UTF-8
-sudo update-locale LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8
-export LANG=en_US.UTF-8
-sudo add-apt-repository -y universe
-sudo install -d -m 0755 /usr/share/keyrings
-curl -fsSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key \
-  -o /tmp/blockcatcher-ros.key
-sudo install -m 0644 /tmp/blockcatcher-ros.key /usr/share/keyrings/ros-archive-keyring.gpg
-
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://packages.ros.org/ros2/ubuntu jammy main" \
-  | sudo tee /etc/apt/sources.list.d/ros2.list > /dev/null
-sudo apt update
-sudo apt install -y ros-humble-desktop python3-colcon-common-extensions python3-rosdep
+sudo apt install -y python3-colcon-common-extensions python3-rosdep
 source /opt/ros/humble/setup.bash
 ```
-
-如果网络无法访问上述地址，请换用可访问的 ROS 官方镜像；不要混入其他 Ubuntu 版本的软件源。
 
 ## 3. 安装系统开发依赖
 
 ```bash
 sudo apt install -y \
-  git build-essential cmake pkg-config python3 python3-yaml python3-aiohttp tmux \
+  git curl gnupg ca-certificates build-essential cmake pkg-config ripgrep tmux \
+  python3 python3-yaml python3-aiohttp python3-numpy python3-opencv python3-scipy python3-venv \
   libeigen3-dev libpcl-dev libboost-all-dev libfmt-dev libspdlog-dev \
   libopencv-dev libomp-dev libmetis-dev libglm-dev libglfw3-dev \
   libpng-dev libjpeg-dev libapr1-dev libopenmpi-dev \
@@ -45,7 +32,7 @@ sudo apt install -y \
   ros-humble-ament-lint-common ros-humble-rosidl-default-generators \
   ros-humble-rclcpp-components ros-humble-pcl-conversions \
   ros-humble-cv-bridge ros-humble-image-transport \
-  ros-humble-image-transport-plugins ros-humble-tf2-ros \
+  ros-humble-image-transport-plugins ros-humble-message-filters ros-humble-tf2-ros \
   ros-humble-rosbag2 ros-humble-rosbag2-cpp ros-humble-rosbag2-compression
 ```
 
@@ -77,9 +64,8 @@ sudo ldconfig
 ```bash
 mkdir -p ~/workspaces
 cd ~/workspaces
-git clone --recurse-submodules https://github.com/ftyangjt/BlockCatcher.git
+git clone https://github.com/ftyangjt/BlockCatcher.git
 cd BlockCatcher
-git submodule update --init --recursive
 ```
 
 后续命令均在该仓库根目录执行。仓库路径可以自行选择，无需使用原开发者的用户名或目录。
@@ -91,7 +77,9 @@ source /opt/ros/humble/setup.bash
 colcon list --base-paths src
 ```
 
-应列出 `glim`、`glim_ros`、`livox_ros_driver2`、`small_gicp`、`glim2small_gicp`、`static_tf_publish` 共 6 个包。Livox SDK2 在第 6 节单独安装，不在此列表中。
+当前源码包含 `cube_odom`、`cube_seg`、`depth_camera_demo`、`glim`、
+`glim_ros`、`livox_ros_driver2` 和 `static_tf_publish` 共 7 个包。
+Livox SDK2 在第 6 节单独安装。
 
 ## 6. 安装 Livox SDK 到系统
 
@@ -112,18 +100,20 @@ SDK 只在首次安装或更新源码后需要重装。工作区 `build.sh` 不�
 ```bash
 ./scripts/build.sh
 source scripts/env.sh
-./scripts/verify.sh
+(
+  for package in cube_odom cube_seg depth_camera_demo glim glim_ros livox_ros_driver2 static_tf_publish; do
+    ros2 pkg prefix "$package" || exit 1
+  done
+  ros2 launch static_tf_publish static_tf_publish.launch.py --show-args
+)
 ```
 
-构建脚本顺序编译全部工作区包。GLIM 使用 `Release`、`BUILD_WITH_CUDA=OFF`、`BUILD_WITH_VIEWER=ON`，默认每包最多两个编译任务。
+构建脚本顺序编译工作区包。GLIM 使用 CPU Release 构建，开启查看器，默认每包最多两个编译任务。
+新工作区应完成 7 个包的构建，上面的检查应列出每个包的安装路径。
+若旧工作区仍缓存 `src/control/cube_odom`，可将 `build/cube_odom` 移到备份目录后重新构建。包名和 ROS 入口仍为 `cube_odom`。
+`scripts/archive/verify.sh` 另外检查旧工作区中的 `small_gicp` 和 `glim2small_gicp`，适用于仍安装这两个包的工作区。
 
-成功标志为 `Summary: 6 packages finished`。验证脚本检查 ROS 包发现、small_gicp 的 CMake 安装文件、安装产物的动态库依赖、可视化工具帮助入口，以及静态 TF 的 launch 参数解析。
-
-GLIM 上游工具在 `--help` 时返回 1，输出中的 `Process exited with failure 1` 在此帮助检查中是预期行为；以整个 `verify.sh` 的退出码为准：
-
-```bash
-./scripts/verify.sh && echo '验证通过'
-```
+运行默认的 `nano640` 分割模型前，按分割包的步骤安装 OpenVINO，并用同一 Python 环境重新构建 `cube_seg`。可先用示例图片验证，无需相机。[分割依赖与构建](../src/perception/cube_seg/README.md#build-on-another-humble-pc)
 
 新终端运行前需要加载工作区环境：
 
@@ -133,6 +123,8 @@ source scripts/env.sh
 ```
 
 不必把加载命令写入 `.bashrc`；这样也便于与其他 ROS 工作区切换。
+
+首次运行前，从 `config/defaults/` 核对设备模板，将需要调整的配置复制到 `config/local/` 后再编辑。[本机覆盖配置](USAGE.md#2-核对默认配置和本机覆盖)
 
 内存不足时：
 
@@ -148,7 +140,6 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 ./scripts/build.sh
 | `GTSAM`、`gtsam_points` 或 `Iridescence` 找不到 | 完成第 4 节，并使用 `./scripts/build.sh` 编译。 |
 | `lib...so: cannot open shared object file` | 执行 `sudo ldconfig`，运行前执行 `source scripts/env.sh`。 |
 | `Killed signal terminated program cc1plus` | 内存不足，改用单任务编译，关闭其他占用内存的程序。 |
-| `ros2 pkg prefix small_gicp` 提示找不到 | small_gicp 是普通 CMake 库，不在 ament 包索引注册；使用 `verify.sh` 检查其安装文件。 |
 | 缺少其他 ROS 依赖 | 核对第 3 节的安装结果，确认使用 Humble，而非其他 ROS 发行版。 |
 
 若需要使用 `rosdep` 补充已声明的依赖，可执行：
@@ -165,4 +156,13 @@ rosdep install --from-paths src --ignore-src --rosdistro humble -y
 
 `rosdep` 不能替代第 4 节：GLIM 的全部第三方依赖并未完整声明在 package.xml 中。
 
-接下来阅读[使用教程](USAGE.md)。
+## 从旧版 GLIM 迁移
+
+仓库固定使用 GLIM 和 glim_ros2 1.2.2。沿用旧配置时，请先停止节点并备份
+配置与构建产物，再从干净的构建目录重编译。[上游版本清单](../src/localization/GLIM/UPSTREAM_VERSIONS.json)
+
+- 当前 CPU 配置使用 `ROBUST` 初始化、3 秒窗口，并启用 `validate_imu`。
+- 新版把 `imu_bias_noise` 拆分成 `imu_bias_noise_acc` 和 `imu_bias_noise_gyro`。仓库示例值为 `1e-5` 和 `1e-6`，噪声按时间间隔缩放，需用运动数据验证。
+- 当前配置显式设置 `ang_scale=1.0`。迁移时核对 IMU 单位、话题、坐标系、外参与逐点时间设置。
+
+完成安装后，按使用教程核对本地配置并启动。[使用教程](USAGE.md)

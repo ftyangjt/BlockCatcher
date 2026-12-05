@@ -6,15 +6,19 @@ from time import monotonic
 
 import cv2
 from cv_bridge import CvBridge
+from geometry_msgs.msg import Quaternion, TransformStamped, Vector3
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
+from tf2_ros import StaticTransformBroadcaster
 
 
 WINDOW = "Cube segmentation"
+DEPTH_OPTICAL_FRAME = "d455_depth_optical_frame"
+COLOR_OPTICAL_FRAME = "d455_color_optical_frame"
 
 
 class Demo(Node):
@@ -22,6 +26,8 @@ class Demo(Node):
         super().__init__("cube_seg_demo")
         self.image_path = self.declare_parameter("image_path", "").value
         self.output_path = self.declare_parameter("output_path", "").value
+        headless = self.declare_parameter("headless", False).value
+        self.show_window = not (headless or self.output_path)
         self.bridge = CvBridge()
         self.finished = False
         self.last_image_publish = float("-inf")
@@ -29,7 +35,8 @@ class Demo(Node):
         self.source = self.create_publisher(Image, "demo_image", 1)
         self.depth_source = self.create_publisher(Image, "demo_depth", 1)
         self.info_source = self.create_publisher(CameraInfo, "demo_camera_info", 1)
-        self.overlay = self.create_subscription(Image, "cube_seg/overlay", self.show_overlay, 1)
+        if self.show_window or self.output_path:
+            self.overlay = self.create_subscription(Image, "cube_seg/overlay", self.show_overlay, 1)
         self.image = None
         if self.image_path:
             path = Path(self.image_path).expanduser()
@@ -39,7 +46,7 @@ class Demo(Node):
             if self.image is None:
                 raise RuntimeError(f"Cannot read image: {path}")
         self.pipeline = None
-        if not self.output_path:
+        if self.show_window:
             cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
             cv2.resizeWindow(WINDOW, 860, 645)
             canvas = np.zeros((480, 640, 3), dtype=np.uint8)
@@ -50,6 +57,7 @@ class Demo(Node):
 
     def start_camera(self):
         import pyrealsense2 as rs
+        from scipy.spatial.transform import Rotation
 
         context = rs.context()
         device = next((device for device in context.query_devices()
@@ -65,7 +73,9 @@ class Demo(Node):
         self.pipeline = pipeline
         self.align_to_color = rs.align(rs.stream.color)
         self.host_timestamp_domains = (rs.timestamp_domain.global_time, rs.timestamp_domain.system_time)
-        intrinsics = profile.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
+        color_profile = profile.get_stream(rs.stream.color).as_video_stream_profile()
+        depth_profile = profile.get_stream(rs.stream.depth)
+        intrinsics = color_profile.get_intrinsics()
         supported_distortions = {
             rs.distortion.none: "plumb_bob",
             rs.distortion.brown_conrady: "plumb_bob",
@@ -82,6 +92,18 @@ class Demo(Node):
             r=[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
             p=[fx, 0.0, cx, 0.0, 0.0, fy, cy, 0.0, 0.0, 0.0, 1.0, 0.0],
         )
+        # A TF with the depth frame as parent maps color coordinates into depth coordinates.
+        color_to_depth = color_profile.get_extrinsics_to(depth_profile)
+        rotation = np.asarray(color_to_depth.rotation).reshape((3, 3), order="F")
+        qx, qy, qz, qw = Rotation.from_matrix(rotation).as_quat().tolist()
+        x, y, z = color_to_depth.translation
+        optical_tf = TransformStamped(child_frame_id=COLOR_OPTICAL_FRAME)
+        optical_tf.header.frame_id = DEPTH_OPTICAL_FRAME
+        optical_tf.header.stamp = self.get_clock().now().to_msg()
+        optical_tf.transform.translation = Vector3(x=x, y=y, z=z)
+        optical_tf.transform.rotation = Quaternion(x=qx, y=qy, z=qz, w=qw)
+        self.camera_tf = StaticTransformBroadcaster(self)
+        self.camera_tf.sendTransform(optical_tf)
         self.last_frame_time = monotonic()
         self.get_logger().info("Streaming D455 RGB and registered depth")
 
@@ -97,7 +119,7 @@ class Demo(Node):
         return received.to_msg()
 
     def update(self):
-        if not self.output_path:
+        if self.show_window:
             key = cv2.waitKey(1)
             if key in (27, ord("q")) or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_AUTOSIZE) < 0:
                 self.finished = True
@@ -128,7 +150,7 @@ class Demo(Node):
                 return
             self.last_frame_time = monotonic()
             image = np.asanyarray(color.get_data())
-            frame = "d455_color_optical_frame"
+            frame = COLOR_OPTICAL_FRAME
             stamp = self.capture_stamp(raw_color, received)
 
         message = self.bridge.cv2_to_imgmsg(image, encoding="bgr8")
@@ -160,7 +182,7 @@ class Demo(Node):
             if self.pipeline is not None:
                 self.pipeline.stop()
         finally:
-            if not self.output_path:
+            if self.show_window:
                 cv2.destroyAllWindows()
             self.destroy_node()
 

@@ -75,14 +75,21 @@ class StaticTfFromConfigNode(Node):
         x = float(tf_cfg.get("x", 0.0))
         y = float(tf_cfg.get("y", 0.0))
         z = float(tf_cfg.get("z", 0.0))
-        roll = float(tf_cfg.get("roll", 0.0))
-        pitch = float(tf_cfg.get("pitch", 0.0))
-        yaw = float(tf_cfg.get("yaw", 0.0))
         publish_base_odom_tf = bool(tf_cfg.get("publish_base_odom_tf", True))
         base_odom_frame = str(tf_cfg.get("base_odom_frame", "base_odom"))
         lidar_odom_frame = str(tf_cfg.get("lidar_odom_frame", "lidar_odom"))
 
-        qx, qy, qz, qw = euler_to_quaternion(roll, pitch, yaw)
+        if "quaternion" in tf_cfg:
+            qx, qy, qz, qw = map(float, tf_cfg["quaternion"])
+            norm = math.hypot(qx, qy, qz, qw)
+            if not math.isfinite(norm) or norm <= 1e-12:
+                raise ValueError("static_tf.quaternion must be finite and nonzero.")
+            qx, qy, qz, qw = (value / norm for value in (qx, qy, qz, qw))
+        else:
+            roll = float(tf_cfg.get("roll", 0.0))
+            pitch = float(tf_cfg.get("pitch", 0.0))
+            yaw = float(tf_cfg.get("yaw", 0.0))
+            qx, qy, qz, qw = euler_to_quaternion(roll, pitch, yaw)
 
         tf_msgs = []
 
@@ -124,11 +131,11 @@ class StaticTfFromConfigNode(Node):
             "Published static TF from config: "
             f"{parent_frame} -> {child_frame}, "
             f"xyz=({x:.4f}, {y:.4f}, {z:.4f}), "
-            f"rpy=({roll:.4f}, {pitch:.4f}, {yaw:.4f})"
+            f"xyzw=({qx:.4f}, {qy:.4f}, {qz:.4f}, {qw:.4f})"
         )
         if publish_base_odom_tf:
             self.get_logger().info(
-                "Published static TF from inverse(lidar_link->base_link): "
+                f"Published static TF from inverse({parent_frame} -> {child_frame}): "
                 f"{base_odom_frame} -> {lidar_odom_frame}, "
                 f"xyz=({inv_x:.4f}, {inv_y:.4f}, {inv_z:.4f})"
             )

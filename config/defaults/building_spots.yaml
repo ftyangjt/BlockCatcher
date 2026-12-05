@@ -1,0 +1,56 @@
+# map 原点位于红方 BR 地面启动区右上角，X 向北，Y 向西，Z 向上，地面 z = 0。
+# position 表示建塔区域底面的几何中心。坐标已复核。
+frame_id: map
+unit: meter
+geometry_verified: true
+
+field:
+  length: 11.0
+  width: 11.0
+
+building_spot_size: 0.5
+platform_size_m:
+  L1: 6.0
+  L2: 3.0
+
+building_spots:
+  A:
+    position: [7.550, -2.050, 0.600]
+    level: L1
+    zone: red
+  B:
+    position: [7.550, -4.800, 0.600]
+    level: L1
+    zone: shared
+  C:
+    position: [7.550, -7.550, 0.600]
+    level: L1
+    zone: blue
+  D:
+    position: [2.050, -2.050, 0.600]
+    level: L1
+    zone: red
+  E:
+    position: [2.050, -4.800, 0.600]
+    level: L1
+    zone: shared
+  F:
+    position: [2.050, -7.550, 0.600]
+    level: L1
+    zone: blue
+  G:
+    position: [6.050, -3.550, 0.900]
+    level: L2
+    zone: shared
+  H:
+    position: [6.050, -6.050, 0.900]
+    level: L2
+    zone: shared
+  I:
+    position: [3.550, -3.550, 0.900]
+    level: L2
+    zone: shared
+  J:
+    position: [3.550, -6.050, 0.900]
+    level: L2
+    zone: shared

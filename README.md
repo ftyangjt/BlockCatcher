@@ -1,43 +1,48 @@
 # BlockCatcher
 
-基于 ROS 2 Humble 的 Livox 雷达建图与地图定位工作区。
+BlockCatcher 在 ROS 2 Humble 上使用 Livox MID-360 进行实时里程计和建图，
+使用 Intel RealSense D455 检测立方体，并在浏览器中查看 RGB-D、检测结果和轨迹。
+默认构建面向 Ubuntu 22.04 x86_64，使用 CPU。
 
-| 模块 | 作用 |
-|---|---|
-| Livox SDK2 / livox_ros_driver2 | 读取雷达点云与 IMU |
-| GLIM / glim_ros | 激光惯性里程计、建图及可视化 |
-| small_gicp | 点云配准库 |
-| glim2small_gicp | 将 GLIM 地图配准到已有 PLY 地图，输出目标地图坐标系中的位姿 |
-| static_tf_publish | 发布雷达到底盘的静态 TF |
-| monitor | 浏览器实时 RGB-D、立方体坐标、GLIM 位姿、轨迹与 CSV 导出 |
+## 安装与构建
 
-建议环境：**Ubuntu 22.04 x86_64 + ROS 2 Humble**。默认构建为 CPU Release，开启可视化与 OpenCV，无需 CUDA。
-
-- [环境安装与编译教程](docs/INSTALL.md)：新电脑从零安装，支持 sudo。
-- [使用教程](docs/USAGE.md)：配置 MID-360、启动建图、保存地图、回放与重定位。
-- [GLIM 升级记录](docs/GLIM_UPGRADE.md)：固定的上游版本、参数迁移与回退方法。
-- [构建脚本说明](BUILD.md)：系统依赖、日常构建与验证方法。
-- [深度相机](src/drivers/depth_camera_demo/README.md)：配置 RealSense D455 或 Astra Pro 并同时查看 RGB 与深度画面。
-- [立方体实例分割](src/perception/cube_seg/README.md)：运行 ROS 2 分割节点，使用 D455 实时画面或本地图片测试模型。
-- [立方体里程计坐标](src/control/cube_odom/README.md)：结合 GLIM 里程计与 D455 检测，输出 `odom` 坐标系下的位置和可见面的法向量。
-
-依赖配置完成后，在仓库根目录执行：
+安装 ROS、项目依赖和 Livox SDK 后，在仓库根目录构建工作区。[安装与验证](docs/INSTALL.md)
 
 ```bash
 ./scripts/build.sh
 source scripts/env.sh
-./scripts/verify.sh
 ```
 
-已在当前开发机验证 Livox SDK、全部 6 个工作区包的编译，以及动态库依赖和工具入口。教程中的实机步骤仍需结合各自雷达、网络和标定参数验证。
+立方体分割还需要 OpenVINO。安装后，用同一个 Python 环境重新构建 `cube_seg`。
+默认模型为 `nano640`，使用 640 × 640 的 INT8 YOLO26n-seg，模型文件共 3.8 MB。
+原有 PyTorch 模型可通过 `model:=general` 或 `model:=specialist` 选择。
+[分割依赖与模型选项](src/perception/cube_seg/README.md)
 
-完成本地雷达与 GLIM 配置后，执行 `bash scripts/start_tmux.sh` 一键启动驱动、GLIM 和网页监测。
-远程电脑执行 `ssh -N -L 8080:127.0.0.1:8080 用户名@雷达电脑地址`，然后浏览器打开 `http://localhost:8080`。
-详细操作见[远程实时位置页面](docs/USAGE.md#远程实时位置页面)。
+## 建图与浏览器监测
 
-## 分享仓库前
+核对 MID-360 网络和 GLIM CPU 配置，连接 D455 并配置分割依赖后，启动雷达驱动、
+GLIM、YOLO 检测与网页服务。检测画面在浏览器中查看，无需图形会话。
+停止时使用 `./start.sh stop`，等待 GLIM 保存地图。
+部署时可将 `config/defaults/` 里的配置复制到 `config/local/` 后调整，启动时优先使用本机副本。地图和诊断输出保存在 `data/`。
+[雷达配置、建图与回放](docs/USAGE.md)
 
-请提交 `src/`、`scripts/`、`monitor/`、`docs/`、`README.md`、`BUILD.md` 和 `.gitignore`（排除 Python 的 `__pycache__` 缓存）。
-不要提交 `build/`、`install/`、`log/`、`.deps/`、`.cache/`，也不要将个人地图、录制数据和设备配置当作构建依赖。
+```bash
+./start.sh
+```
 
-可使用 `git status --short` 和 `git ls-files src scripts docs` 检查源码和教程是否已纳入版本控制。仅上传教程而遗漏源码，其他人无法编译。
+在运行 BlockCatcher 的电脑上打开 `http://127.0.0.1:8080`。远程访问时使用 SSH 转发。
+[浏览器监测与远程访问](docs/USAGE.md#远程实时位置页面)
+
+## 立方体检测
+
+用仓库自带的图片验证分割和叠加图，无需相机或图形桌面。
+
+```bash
+./scripts/nodes/start_cube_seg_demo.sh image:=src/perception/cube_seg/demo/cubes.png output:=/tmp/cubes-overlay.png
+```
+
+如需单独使用桌面演示，先释放一键启动流程占用的 D455，再在图形会话中运行
+`./scripts/nodes/start_cube_seg_demo.sh`。
+分割节点发布掩膜、检测框和置信度。有对齐深度时，还会估算立方体可见面的相机坐标。
+发布标定后的相机外参后，`cube_odom` 使用 GLIM 的校正位姿输出地图坐标。
+[相机配置](src/drivers/depth_camera_demo/README.md) · [立方体地图坐标](src/perception/cube_odom/README.md)

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Live D455 perception and GLIM odometry for BlockCatcher.">
   <title>BlockCatcher · Perception &amp; odometry</title>
-  <link rel="stylesheet" href="/assets/dashboard.css">
-  <script src="/assets/dashboard.js" defer></script>
+  <link rel="stylesheet" href="/assets/dashboard.css?v=2">
+  <script src="/assets/dashboard.js?v=2" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -22,8 +22,42 @@
       <div class="status-card"><span>D455 RGB-D</span><strong id="camera-status">Waiting</strong><small id="camera-detail">RGB and aligned depth</small></div>
       <div class="status-card"><span>Cube segmentation</span><strong id="model-status">Waiting</strong><small id="model-detail">YOLO26</small></div>
       <div class="status-card"><span>GLIM localization</span><strong id="glim-status">Waiting</strong><small id="glim-detail">Odometry and map pose</small></div>
-      <div class="status-card"><span>Cube odom positions</span><strong id="transform-status">Waiting</strong><small id="transform-detail">Camera-to-odom TF</small></div>
+      <div class="status-card"><span>Cube positions</span><strong id="transform-status">Waiting</strong><small id="transform-detail">Waiting for transformed detections</small></div>
     </div>
+
+    <section class="panel building-spots" lang="zh-CN" aria-labelledby="building-title">
+      <div class="panel-head">
+        <div><h2 id="building-title">建塔区域</h2><p id="building-feed">等待场地配置</p></div>
+        <span class="units" id="building-count"></span>
+      </div>
+      <div id="building-layout" class="building-layout" hidden>
+        <figure class="building-figure">
+          <div class="building-map" id="building-map" aria-label="建塔区域俯视图">
+            <span class="building-north" aria-hidden="true">↑ 北 · X+</span>
+            <span class="building-west" aria-hidden="true">← 西 · Y+</span>
+            <div class="building-platforms" id="building-platforms" aria-hidden="true"></div>
+            <div class="building-markers" id="building-markers"></div>
+            <div class="building-detections" id="building-detections" aria-hidden="true"></div>
+          </div>
+          <figcaption class="building-legend">
+            <span><i data-state="occupied"></i>有方块</span>
+            <span><i data-state="free"></i>空位</span>
+            <span><i data-state="unknown"></i>待观测</span>
+            <span><i data-state="stale"></i>已过期</span>
+            <span><i class="building-detection-key"></i>实测点</span>
+          </figcaption>
+        </figure>
+        <div class="building-sidebar">
+          <div id="building-levels" class="building-levels"></div>
+          <div class="building-detail" id="building-detail" aria-live="polite">
+            <strong id="building-selection"></strong>
+            <dl><div><dt>底面中心 XYZ</dt><dd id="building-center">—</dd></div>
+                <div><dt>方块表面 XYZ</dt><dd id="building-position">—</dd></div></dl>
+          </div>
+          <p class="building-note">区域状态来自相机观测。比赛有效建塔以裁判判定为准。</p>
+        </div>
+      </div>
+    </section>
 
     <div class="workspace">
       <section class="panel vision" aria-labelledby="vision-title">
@@ -91,7 +125,7 @@
       </div>
       <div class="table-scroll">
         <table>
-          <thead><tr><th scope="col">Cube</th><th scope="col">Confidence</th><th scope="col">Camera XYZ</th><th scope="col">Odom XYZ</th><th scope="col">Face normal</th></tr></thead>
+          <thead><tr><th scope="col">Cube</th><th scope="col">Confidence</th><th scope="col">Camera XYZ</th><th scope="col" id="cube-target-frame">Map XYZ</th><th scope="col">Face normal</th></tr></thead>
           <tbody id="cube-rows"><tr><td colspan="5" class="table-empty">Waiting for the segmentation node.</td></tr></tbody>
         </table>
       </div>

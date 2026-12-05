@@ -18,40 +18,56 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
 
 from .depth_pose import estimate_surface
+from .openvino_seg import OpenVinoSeg
 
 
-CONFIDENCE = {"general": 0.35, "specialist": 0.40}
+DEFAULT_MODEL = "nano640"
+MODELS = {
+    "cobotsort": ("cobotsort_yolo11n.pt", 0.50),
+    "nano640": ("nano640/best.xml", 0.35),
+    "general": ("cube_seg_general/weights/cube_seg_general.pt", 0.35),
+    "specialist": ("cube_seg_specialist/weights/cube_seg_specialist.pt", 0.40),
+}
 INPUT_QOS = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
 
 
 class CubeSeg(Node):
     def __init__(self):
         super().__init__("cube_seg")
-        variant = self.declare_parameter("model", "general").value
-        if variant not in CONFIDENCE:
-            raise ValueError("model must be general or specialist")
+        variant = self.declare_parameter("model", DEFAULT_MODEL).value
+        if variant not in MODELS:
+            raise ValueError(f"model must be one of: {', '.join(MODELS)}")
+        model_path, default_confidence = MODELS[variant]
         weights = self.declare_parameter("weights", "").value
-        self.confidence = self.declare_parameter("confidence", CONFIDENCE[variant]).value
-        self.image_size = self.declare_parameter("image_size", 640).value
-        self.device = self.declare_parameter("device", "cpu").value
-        cpu_threads = self.declare_parameter("cpu_threads", 4).value
-        if not 0.0 <= self.confidence <= 1.0 or self.image_size <= 0 or cpu_threads <= 0:
-            raise ValueError("confidence must be in [0, 1], image_size and cpu_threads must be positive")
-
         if not weights:
             share = Path(get_package_share_directory("cube_seg"))
-            base = f"cube_seg_{variant}"
-            weights = share / "release" / base / "weights" / f"{base}.pt"
+            weights = share / "release" / model_path
         weights = Path(weights).expanduser()
         if not weights.is_file():
             raise FileNotFoundError(f"Weights not found: {weights}")
 
-        import torch
-        from ultralytics import YOLO
+        self.color_detection = variant == "cobotsort"
+        self.openvino = weights.suffix.lower() == ".xml"
+        self.confidence = self.declare_parameter("confidence", default_confidence).value
+        self.image_size = self.declare_parameter("image_size", 0 if self.openvino else 640).value
+        self.device = self.declare_parameter("device", "cpu").value
+        cpu_threads = self.declare_parameter("cpu_threads", 4).value
+        if not 0.0 <= self.confidence <= 1.0 or cpu_threads <= 0:
+            raise ValueError("confidence must be in [0, 1] and cpu_threads must be positive")
+        if self.openvino:
+            self.model = OpenVinoSeg(weights, self.device, cpu_threads, self.image_size)
+        else:
+            if self.image_size <= 0:
+                raise ValueError("image_size must be positive for PyTorch weights")
+            import torch
+            from ultralytics import YOLO
 
-        if self.device == "cpu":
-            torch.set_num_threads(cpu_threads)
-        self.model = YOLO(str(weights), task="segment")
+            if self.device == "cpu":
+                torch.set_num_threads(cpu_threads)
+            self.model = YOLO(str(weights), task="detect" if self.color_detection else "segment")
+            if self.color_detection:
+                self.color_classes = [index for index, name in self.model.names.items()
+                                      if name in {"red_cube", "blue_cube"}]
         self.bridge = CvBridge()
         self.overlay = self.create_publisher(Image, "cube_seg/overlay", 1)
         self.instances = self.create_publisher(String, "cube_seg/instances", 1)
@@ -106,34 +122,62 @@ class CubeSeg(Node):
             return
 
         start = perf_counter()
-        result = self.model.predict(image, imgsz=self.image_size, conf=self.confidence,
-                                    device=self.device, retina_masks=True, verbose=False)[0]
+        if self.color_detection:
+            result = self.model.predict(
+                image, imgsz=self.image_size, conf=self.confidence, device=self.device,
+                classes=self.color_classes, max_det=1, verbose=False,
+            )[0]
+        elif self.openvino:
+            instances = self.model.predict(image, self.confidence)
+        else:
+            result = self.model.predict(image, imgsz=self.image_size, conf=self.confidence,
+                                        device=self.device, retina_masks=True, verbose=False)[0]
         elapsed = (perf_counter() - start) * 1000
+        if self.color_detection:
+            instances = []
+            for left, top, right, bottom, score, class_id in result.boxes.data.cpu().tolist():
+                box = [left, top, right, bottom]
+                polygon = np.array([[left, top], [right, top], [right, bottom], [left, bottom]])
+                instances.append((box, score, None, polygon))
+                cube_color = self.model.names[int(class_id)].split("_")[0]
+        elif not self.openvino:
+            instances = []
+            if result.masks is not None:
+                boxes = result.boxes.xyxy.cpu().tolist()
+                scores = result.boxes.conf.cpu().tolist()
+                masks = result.masks.data.cpu().numpy()
+                instances = zip(boxes, scores, masks, result.masks.xy)
+        overlay = image.copy() if self.openvino else result.plot()
         depth_m = self.registered_depth(message, depth) if depth is not None else None
         detections = []
-        if result.masks is not None:
-            boxes = result.boxes.xyxy.cpu().tolist()
-            scores = result.boxes.conf.cpu().tolist()
-            masks = result.masks.data.cpu().numpy()
-            for box, score, mask, polygon in zip(boxes, scores, masks, result.masks.xy):
-                left, top, right, bottom = box
-                detection = {
-                    "confidence": round(score, 4),
-                    "bbox_xyxy": box,
-                    "center_xy": [(left + right) / 2, (top + bottom) / 2],
-                    "area_ratio": round(float(np.count_nonzero(mask)) / mask.size, 5),
-                    "polygon_xy": polygon.tolist(),
-                }
-                if depth is not None:
-                    surface = None
-                    if depth_m is not None and depth_m.shape == mask.shape:
-                        try:
-                            surface = estimate_surface(mask, depth_m, self.camera_info)
-                        except (ValueError, ImportError, cv2.error) as error:
-                            self.get_logger().warning(f"Cannot deproject mask: {error}",
-                                                      throttle_duration_sec=5.0)
-                    detection["surface"] = surface
-                detections.append(detection)
+        for box, score, mask, polygon in instances:
+            left, top, right, bottom = box
+            detection = {
+                "confidence": round(score, 4),
+                "bbox_xyxy": box,
+                "center_xy": [(left + right) / 2, (top + bottom) / 2],
+                "area_ratio": round(float(cv2.contourArea(polygon.astype(np.float32))) / (message.width * message.height), 5)
+                if mask is None else round(float(np.count_nonzero(mask)) / mask.size, 5),
+                "polygon_xy": polygon.tolist(),
+            }
+            if self.color_detection:
+                detection["color"] = cube_color
+            if depth is not None:
+                surface = None
+                if mask is not None and depth_m is not None and depth_m.shape == mask.shape:
+                    try:
+                        surface = estimate_surface(mask, depth_m, self.camera_info)
+                    except (ValueError, ImportError, cv2.error) as error:
+                        self.get_logger().warning(f"Cannot deproject mask: {error}",
+                                                  throttle_duration_sec=5.0)
+                detection["surface"] = surface
+            detections.append(detection)
+            if self.openvino:
+                color = (0, 200, 0)
+                cv2.polylines(overlay, [polygon.astype(np.int32)], True, color, 2, cv2.LINE_AA)
+                cv2.rectangle(overlay, (int(left), int(top)), (int(right), int(bottom)), color, 1)
+                cv2.putText(overlay, f"cube {score:.2f}", (int(left), max(52, int(top) - 6)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2, cv2.LINE_AA)
 
         stamp = message.header.stamp
         report = {
@@ -147,14 +191,16 @@ class CubeSeg(Node):
         }
         if depth is not None:
             report["registered_depth"] = depth_m is not None
+            if depth_m is not None:
+                depth_stamp = depth.header.stamp
+                report["depth_stamp"] = {"sec": depth_stamp.sec, "nanosec": depth_stamp.nanosec}
         self.instances.publish(String(data=json.dumps(report, separators=(",", ":"))))
 
-        overlay = result.plot()
         cv2.rectangle(overlay, (0, 0), (overlay.shape[1], 36), (25, 25, 25), cv2.FILLED)
         cv2.putText(overlay, f"Cubes: {len(detections)}   Inference: {elapsed:.0f} ms",
                     (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 1, cv2.LINE_AA)
         for detection in detections:
-            if depth is None:
+            if depth is None or self.color_detection:
                 break
             surface = detection["surface"]
             left, _, _, bottom = detection["bbox_xyxy"]

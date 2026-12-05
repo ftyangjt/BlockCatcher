@@ -2,7 +2,7 @@
 
 ## Intel RealSense D455
 
-From the workspace root, run `./scripts/start_d455_camera.sh` to view RGB and
+From the workspace root, run `./scripts/archive/start_d455_camera.sh` to view RGB and
 depth side by side at 640 × 480 and 30 fps. The cross shows the center depth
 in meters. Black pixels have missing depth or fall outside the display scale.
 The panels show images from the same SDK frame set in each camera's own pixel
@@ -29,7 +29,7 @@ udevadm settle
 From the BlockCatcher workspace root, run:
 
 ```bash
-./scripts/start_depth_camera.sh
+./scripts/archive/start_depth_camera.sh
 ```
 
 The desktop window shows RGB and depth side by side. Aim the center cross at an
@@ -42,7 +42,7 @@ The two views are independent, with no pixel registration or frame synchronizati
 Close any live camera viewer, point the camera at a stationary scene, and run:
 
 ```bash
-./scripts/start_depth_camera.sh --compare-filters
+./scripts/archive/start_depth_camera.sh --compare-filters
 ```
 
 The demo captures one sample per setting in sequence and displays both using the
@@ -54,7 +54,7 @@ rerun the command to sample another scene.
 To check capture without opening a window:
 
 ```bash
-./scripts/start_depth_camera.sh --probe
+./scripts/archive/start_depth_camera.sh --probe
 ```
 
 This reads 30 frames from each interface and reports the frame sizes and valid

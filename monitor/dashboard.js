@@ -12,6 +12,9 @@ const stamp = report => report?.stamp ? report.stamp.sec + report.stamp.nanosec 
 
 let snapshot = null;
 let receivedAt = 0;
+let socketReceivedAt = -Infinity;
+let snapshotPending = false;
+let snapshotFailed = false;
 let runId = null;
 let view = "overlay";
 let previousPose = null;
@@ -22,8 +25,13 @@ let follow = true;
 let zoom = 54;
 let center = { x: 0, y: 0 };
 let drag = null;
-let currentOdomCubes = [];
+let currentCubePoints = [];
+let currentCubeFrame = null;
 let renderedTable = "";
+let buildingLayoutSignature = "";
+let buildingSelection = null;
+let buildingNodes = new Map();
+let buildingMapPercent = null;
 
 const canvas = byId("plot");
 const ctx = canvas.getContext("2d");
@@ -55,9 +63,9 @@ function updateStatuses(connected) {
   const odomReady = isFresh("odom_pose");
   const mapReady = isFresh("pose");
   indicator("glim-status", odomReady || mapReady ? "Live" : previousPose ? "Stale" : "Waiting", odomReady || mapReady ? "live" : previousPose ? "off" : "");
-  text("glim-detail", odomReady ? "Odometry frame" : mapReady ? "Corrected map frame" : "Waiting for GLIM pose");
+  text("glim-detail", mapReady ? "Corrected map frame" : odomReady ? "Odometry frame" : "Waiting for GLIM pose");
 
-  const fusion = isFresh("odom_cubes") ? snapshot.reports.odom_cubes : null;
+  const fusion = transformedReport();
   const status = fusion?.transform_status;
   if (status === "transformed") {
     indicator("transform-status", "Transformed", "live");
@@ -67,7 +75,7 @@ function updateStatuses(connected) {
     text("transform-detail", `Waiting for ${fusion.source_frame_id} to ${fusion.frame_id}`);
   } else {
     indicator("transform-status", fusion ? "No 3D detections" : "Waiting");
-    text("transform-detail", fusion ? "No camera-space result to transform" : "Waiting for odom reports");
+    text("transform-detail", fusion ? "No camera-space result to transform" : "Waiting for transformed detections");
   }
 
   for (const key of ["lidar", "imu"]) {
@@ -104,13 +112,18 @@ function updateFeeds() {
   text("depth-limit", snapshot?.depth_max_m ?? 6);
 }
 
+function transformedReport() {
+  if (isFresh("map_cubes")) return snapshot.reports.map_cubes;
+  return isFresh("odom_cubes") ? snapshot.reports.odom_cubes : null;
+}
+
 function selectReport() {
   const camera = isFresh("camera_cubes") ? snapshot.reports.camera_cubes : null;
-  const odom = isFresh("odom_cubes") ? snapshot.reports.odom_cubes : null;
-  if (!camera) return odom;
-  if (odom?.transform_status === "transformed" &&
-      stamp(camera) != null && stamp(odom) != null && Math.abs(stamp(camera) - stamp(odom)) < 1 &&
-      camera.instances.length > 0) return odom;
+  const transformed = transformedReport();
+  if (!camera) return transformed;
+  if (transformed?.transform_status === "transformed" &&
+      stamp(camera) != null && stamp(transformed) != null && Math.abs(stamp(camera) - stamp(transformed)) < 1 &&
+      camera.instances.length > 0) return transformed;
   return camera;
 }
 
@@ -130,7 +143,10 @@ function updateDetections() {
   const instances = report?.instances ?? [];
   const reportTime = stamp(report);
   const source = report?.source_frame_id ?? report?.frame_id;
-  currentOdomCubes = report?.transform_status === "transformed" ? instances.map(item => item.position_odom_m).filter(Boolean) : [];
+  currentCubeFrame = report?.transform_status === "transformed" ? report.frame_id : null;
+  currentCubePoints = currentCubeFrame ? instances.map(item => item.position_map_m ?? item.position_odom_m).filter(Boolean) : [];
+  const targetFrame = transformedReport()?.frame_id ?? "map";
+  text("cube-target-frame", `${targetFrame} XYZ`);
   text("cube-count", instances.length);
   const time = reportTime != null && Number.isFinite(reportTime) ? new Date(reportTime * 1000).toLocaleTimeString() : "";
   text("detection-detail", report ? [source, time, `${numeric(report.inference_ms, 0)} ms inference`].filter(Boolean).join(" · ") : "Waiting for detections");
@@ -142,15 +158,16 @@ function updateDetections() {
   instances.forEach((instance, index) => {
     const row = document.createElement("tr");
     const surface = instance.surface;
-    const odomNormal = instance.surface_normal_odom;
+    const transformedNormal = instance.surface_normal_map ?? instance.surface_normal_odom;
     const cameraNormal = surface?.surface_normal_camera;
     const confidence = Number.isFinite(instance.confidence) ? `${numeric(100 * instance.confidence, 1)}%` : "—";
     const area = Number.isFinite(instance.area_ratio) ? `${numeric(100 * instance.area_ratio, 1)}% image mask` : "";
     const depthPixels = Number.isFinite(surface?.depth_pixel_count) ? `${surface.depth_pixel_count} depth pixels` : "";
-    const normalFrame = odomNormal ? report.frame_id : cameraNormal ? "Camera optical" : "";
+    const normalFrame = transformedNormal ? report.frame_id : cameraNormal ? "Camera optical" : "";
     const agreement = Number.isFinite(surface?.normal_inlier_fraction) ? ` · ${numeric(100 * surface.normal_inlier_fraction, 0)}% plane support` : "";
     row.append(cell(`Cube ${index + 1}`), cell(confidence, area), cell(vector(surface?.position_camera_m), depthPixels),
-      cell(vector(instance.position_odom_m)), cell(vector(odomNormal ?? cameraNormal), normalFrame && normalFrame + agreement));
+      cell(vector(instance.position_map_m ?? instance.position_odom_m)),
+      cell(vector(transformedNormal ?? cameraNormal), normalFrame && normalFrame + agreement));
     rows.push(row);
   });
   if (!rows.length) {
@@ -164,10 +181,142 @@ function updateDetections() {
   byId("cube-rows").replaceChildren(...rows);
 }
 
+const buildingLabels = { occupied: "有方块", free: "空位", unknown: "待观测", stale: "已过期" };
+const zoneLabels = { red: "红方", blue: "蓝方", shared: "公共区" };
+
+function positionOnBuildingMap(node, point) {
+  const [left, top] = buildingMapPercent(point);
+  node.style.left = `${left}%`;
+  node.style.top = `${top}%`;
+}
+
+function createBuildingLayout(layout) {
+  buildingNodes = new Map();
+  const xMin = Math.min(...layout.platforms.map(({ position, size_m }) => position[0] - size_m / 2));
+  const xMax = Math.max(...layout.platforms.map(({ position, size_m }) => position[0] + size_m / 2));
+  const yMin = Math.min(...layout.platforms.map(({ position, size_m }) => position[1] - size_m / 2));
+  const yMax = Math.max(...layout.platforms.map(({ position, size_m }) => position[1] + size_m / 2));
+  const span = Math.max(xMax - xMin, yMax - yMin) + 1.2;
+  buildingMapPercent = ([x, y]) => [50 + ((yMax + yMin) / 2 - y) * 100 / span,
+    50 + ((xMax + xMin) / 2 - x) * 100 / span];
+  byId("building-map").style.setProperty("--spot-size", `${layout.spot_size_m * 100 / span}%`);
+  byId("building-map").style.setProperty("--meter-grid", `${100 / span}%`);
+
+  const platforms = [];
+  const markers = [];
+  const levels = [];
+  const detections = [];
+  for (const platform of layout.platforms) {
+    const square = document.createElement("div");
+    square.className = "building-platform";
+    square.dataset.level = platform.level;
+    square.style.width = `${platform.size_m * 100 / span}%`;
+    positionOnBuildingMap(square, platform.position);
+    const mapLabel = document.createElement("span");
+    mapLabel.textContent = platform.level;
+    square.append(mapLabel);
+    platforms.push(square);
+
+    const group = document.createElement("div");
+    const title = document.createElement("h3");
+    title.textContent = `${platform.level} · +${numeric(platform.position[2])} m`;
+    const list = document.createElement("div");
+    list.className = "building-cards";
+    group.append(title, list);
+    levels.push(group);
+
+    for (const spot of layout.spots.filter(item => item.level === platform.level)) {
+      const marker = document.createElement("button");
+      const card = document.createElement("button");
+      marker.type = card.type = "button";
+      marker.className = "building-marker";
+      card.className = "building-card";
+      for (const control of [marker, card]) {
+        control.dataset.zone = spot.zone;
+        control.addEventListener("click", () => {
+          buildingSelection = spot.id;
+          updateBuildingSpots();
+        });
+        const id = document.createElement("b");
+        id.textContent = spot.id;
+        control.append(id);
+      }
+      const caption = document.createElement("small");
+      card.append(caption);
+      positionOnBuildingMap(marker, spot.position);
+      markers.push(marker);
+      list.append(card);
+      const point = document.createElement("span");
+      point.className = "building-detection-point";
+      point.hidden = true;
+      detections.push(point);
+      buildingNodes.set(spot.id, { spot, marker, card, caption, point });
+    }
+  }
+
+  byId("building-platforms").replaceChildren(...platforms);
+  byId("building-markers").replaceChildren(...markers);
+  byId("building-levels").replaceChildren(...levels);
+  byId("building-detections").replaceChildren(...detections);
+  if (!buildingNodes.has(buildingSelection)) buildingSelection = layout.spots[0]?.id;
+}
+
+function buildingStatus(report, observed, feedAge) {
+  if (observed?.present == null || observed.last_observed_at == null || report.stamp == null) return "unknown";
+  const age = Math.max(0, report.stamp - observed.last_observed_at) + feedAge;
+  if (age >= 2) return "stale";
+  return observed.present ? "occupied" : "free";
+}
+
+function updateBuildingSpots() {
+  const layout = snapshot?.building_layout;
+  byId("building-layout").hidden = !layout;
+  if (!layout) {
+    text("building-feed", snapshot ? "无法加载场地配置" : snapshotFailed ? "监测服务连接失败" : "等待场地配置");
+    text("building-count", "");
+    return;
+  }
+  const signature = JSON.stringify(layout);
+  if (buildingLayoutSignature !== signature) {
+    createBuildingLayout(layout);
+    buildingLayoutSignature = signature;
+  }
+
+  const report = snapshot.building_report;
+  const transportAge = snapshot.status.building_spots?.age_s;
+  const feedAge = transportAge == null ? Infinity : transportAge + (performance.now() - receivedAt) / 1000;
+  text("building-feed", feedAge < 2 ? `实时观测 · ${layout.spot_size_m} m × ${layout.spot_size_m} m`
+    : report ? "区域观测已中断" : "等待区域跟踪节点");
+  let occupied = 0;
+  let free = 0;
+  for (const { spot, marker, card, caption, point } of buildingNodes.values()) {
+    const observed = report?.slots[spot.id];
+    const state = buildingStatus(report, observed, feedAge);
+    const label = `${spot.id} · ${spot.level} · ${zoneLabels[spot.zone]} · ${buildingLabels[state]}`;
+    const selected = spot.id === buildingSelection;
+    for (const control of [marker, card]) {
+      control.dataset.state = state;
+      control.setAttribute("aria-pressed", String(selected));
+      control.setAttribute("aria-label", label);
+    }
+    if (caption.textContent !== buildingLabels[state]) caption.textContent = buildingLabels[state];
+    occupied += Number(state === "occupied");
+    free += Number(state === "free");
+    point.hidden = state !== "occupied" || !observed.position_map_m;
+    if (!point.hidden) positionOnBuildingMap(point, observed.position_map_m);
+    if (selected) {
+      text("building-selection", label);
+      text("building-center", vector(spot.position) + " m");
+      text("building-position", point.hidden ? "—" : vector(observed.position_map_m) + " m");
+    }
+  }
+  text("building-count", `${occupied} 有方块 · ${free} 空位 · ${layout.spots.length - occupied - free} 待确认`);
+}
+
 function rememberPose() {
   const odomRecent = isFresh("odom_pose");
   const mapRecent = isFresh("pose");
-  const pose = odomRecent || (!mapRecent && snapshot?.odom_pose) ? snapshot.odom_pose : snapshot?.pose;
+  const pose = mapRecent || (!odomRecent && snapshot?.pose) ? snapshot.pose : snapshot?.odom_pose;
   const seq = pose === snapshot?.odom_pose ? snapshot?.odom_seq : snapshot?.seq;
   if (!pose) return;
   const key = `${pose.frame}:${seq}`;
@@ -230,9 +379,9 @@ function drawPlot() {
   ctx.stroke();
 
   if (!previousPose) return;
-  if (previousPose.frame === snapshot?.reports.odom_cubes?.frame_id) {
+  if (previousPose.frame === currentCubeFrame) {
     ctx.fillStyle = "#6abaff";
-    for (const point of currentOdomCubes) {
+    for (const point of currentCubePoints) {
       ctx.beginPath();
       ctx.arc(px(point[0]), py(point[1]), 4, 0, 2 * Math.PI);
       ctx.fill();
@@ -253,6 +402,7 @@ function drawPlot() {
 }
 
 function render() {
+  updateBuildingSpots();
   updateStatuses(snapshot != null && performance.now() - receivedAt < 2000);
   updateFeeds();
   updateDetections();
@@ -260,28 +410,54 @@ function render() {
   drawPlot();
 }
 
+function receiveSnapshot(message) {
+  if (runId !== message.run_id) {
+    runId = message.run_id;
+    poseKey = null;
+    previousPose = null;
+    trail = [];
+    segment++;
+  }
+  snapshot = message;
+  receivedAt = performance.now();
+  snapshotFailed = false;
+  rememberPose();
+  render();
+}
+
+async function refreshSnapshot() {
+  if (snapshotPending || performance.now() - socketReceivedAt < 1500) return;
+  snapshotPending = true;
+  const request = new AbortController();
+  const timeout = setTimeout(() => request.abort(), 2000);
+  let message;
+  try {
+    const response = await fetch("/api/state", { cache: "no-store", signal: request.signal });
+    if (!response.ok) throw new Error(`Monitor returned HTTP ${response.status}`);
+    message = await response.json();
+  } catch (_) {
+    if (!snapshot) {
+      snapshotFailed = true;
+      updateBuildingSpots();
+    }
+  } finally {
+    clearTimeout(timeout);
+    snapshotPending = false;
+  }
+  if (message && performance.now() - socketReceivedAt >= 1500) receiveSnapshot(message);
+}
+
 function connect() {
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(`${scheme}//${location.host}/ws`);
   socket.onmessage = event => {
-    const message = JSON.parse(event.data);
-    if (runId !== message.run_id) {
-      runId = message.run_id;
-      poseKey = null;
-      previousPose = null;
-      trail = [];
-      segment++;
-    }
-    snapshot = message;
-    receivedAt = performance.now();
-    rememberPose();
-    render();
+    socketReceivedAt = performance.now();
+    receiveSnapshot(JSON.parse(event.data));
   };
   socket.onerror = () => socket.close();
   socket.onclose = () => {
-    receivedAt = -Infinity;
-    segment++;
-    render();
+    socketReceivedAt = -Infinity;
+    refreshSnapshot();
     setTimeout(connect, 1500);
   };
 }
@@ -350,5 +526,11 @@ canvas.onkeydown = event => {
 };
 
 new ResizeObserver(drawPlot).observe(canvas);
+refreshSnapshot();
+setInterval(() => {
+  if (performance.now() - receivedAt > 600) {
+    render();
+    refreshSnapshot();
+  }
+}, 500);
 connect();
-setInterval(() => { if (performance.now() - receivedAt > 600) render(); }, 500);

@@ -1,0 +1,9 @@
+# Nominal D455 mounting transform. Copy to config/local/ for calibration.
+static_tf:
+  parent_frame: livox/lidar
+  child_frame: d455_depth_optical_frame
+  x: 0.038
+  y: 0.0475
+  z: -0.1115
+  quaternion: [-0.5, 0.5, -0.5, 0.5]
+  publish_base_odom_tf: false

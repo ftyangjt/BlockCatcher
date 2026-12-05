@@ -31,9 +31,10 @@ NC='\033[0m'
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # 工作空间根目录
 WORKSPACE_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+source "$WORKSPACE_DIR/scripts/config.sh" || exit 1
 # 输出目录 (均在 GLIM 目录内)
-GLIM_PATH_DIR="$SCRIPT_DIR/path"
-GLIM_POINTS_DIR="$SCRIPT_DIR/points"
+GLIM_PATH_DIR="$WORKSPACE_DIR/data/glim_diagnostics/path"
+GLIM_POINTS_DIR="$WORKSPACE_DIR/data/glim_diagnostics/points"
 
 # ---- 默认参数 ----
 START_MONITOR=false
@@ -55,13 +56,13 @@ show_help() {
     echo "  -m, --monitor        直接启动 GLIM 里程计监控程序 (跳过交互菜单)"
     echo "  -w, --waypoint       直接启动里程计打点程序 (跳过交互菜单)"
     echo "  --no-glim            不启动 GLIM 算法，仅运行监控/打点功能"
-    echo "  -c, --config PATH    指定 GLIM 配置文件路径 (默认: ~/config)"
-    echo "  -o, --output DIR     指定输出目录 (默认: GLIM目录下的 path/ 和 points/)"
+    echo "  -c, --config PATH    指定 GLIM 配置目录 (默认: 本机覆盖或 config/defaults/glim_cpu)"
+    echo "  -o, --output DIR     指定输出目录 (默认: data/glim_diagnostics/ 下的 path/ 和 points/)"
     echo "  -h, --help           显示此帮助信息"
     echo ""
     echo "交互菜单 (无 -m/-w 时自动进入):"
-    echo "  1    -> 启动里程计监控程序 (数据保存在 GLIM/path/)"
-    echo "  2    -> 启动里程计打点程序 (数据保存在 GLIM/points/)"
+    echo "  1    -> 启动里程计监控程序 (数据保存在 data/glim_diagnostics/path/)"
+    echo "  2    -> 启动里程计打点程序 (数据保存在 data/glim_diagnostics/points/)"
     echo "  1+2  -> 同时启动监控 + 打点"
     echo "  q    -> 退出 (保持 GLIM 运行)"
     echo ""
@@ -112,8 +113,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ---- 默认值 ----
-GLIM_CONFIG_PATH="${GLIM_CONFIG_PATH:-$HOME/config}"
-# 如果没有通过 -o 指定，则使用 GLIM 目录下的 path/ 和 points/
+GLIM_CONFIG_PATH="${GLIM_CONFIG_PATH:-$(blockcatcher_config glim_cpu)}"
+# -o 可覆盖诊断输出目录。
 if [ -z "$OUTPUT_DIR" ]; then
     MONITOR_OUTPUT_DIR="$GLIM_PATH_DIR"
     WAYPOINT_OUTPUT_DIR="$GLIM_POINTS_DIR"
@@ -184,7 +185,7 @@ start_glim() {
     # 检查配置文件
     if [ ! -d "$GLIM_CONFIG_PATH" ]; then
         echo -e "${RED}[错误] GLIM 配置目录不存在: $GLIM_CONFIG_PATH${NC}"
-        echo -e "${RED}       请使用 -c 指定正确的配置路径，或确保 ~/config 存在${NC}"
+        echo -e "${RED}       请使用 -c 指定正确的配置目录${NC}"
         echo ""
         echo -e "${YELLOW}提示: 可使用 --no-glim 跳过 GLIM 启动并仅使用其他功能${NC}"
         return 1
@@ -193,7 +194,9 @@ start_glim() {
     echo -e "${GREEN}[启动] ros2 run glim_ros glim_rosnode --ros-args -p config_path:=$GLIM_CONFIG_PATH${NC}"
     
     # 在后台启动 GLIM
-    ros2 run glim_ros glim_rosnode --ros-args -p config_path:="$GLIM_CONFIG_PATH" &
+    local dump_dir="$WORKSPACE_DIR/data/dump_$(date +%Y%m%d_%H%M%S)"
+    mkdir -p "$(dirname "$dump_dir")" || return 1
+    ros2 run glim_ros glim_rosnode --ros-args -p config_path:="$GLIM_CONFIG_PATH" -p dump_path:="$dump_dir" &
     GLIM_PID=$!
     echo -e "${GREEN}  GLIM PID: $GLIM_PID${NC}"
 
@@ -292,11 +295,11 @@ show_interactive_menu() {
     echo -e "${BLUE}║                                          ║${NC}"
     echo -e "${BLUE}║  ${GREEN}1${BLUE}   -> 里程计监控程序                       ║${NC}"
     echo -e "${BLUE}║      (卡尔曼滤波 + 滑动窗口 + CSV + 图)  ║${NC}"
-    echo -e "${BLUE}║      输出: GLIM/path/                    ║${NC}"
+    echo -e "${BLUE}║      输出: data/glim_diagnostics/path/   ║${NC}"
     echo -e "${BLUE}║                                          ║${NC}"
     echo -e "${BLUE}║  ${GREEN}2${BLUE}   -> 里程计打点程序                       ║${NC}"
     echo -e "${BLUE}║      (交互式 YAML 记录)                  ║${NC}"
-    echo -e "${BLUE}║      输出: GLIM/points/                  ║${NC}"
+    echo -e "${BLUE}║      输出: data/glim_diagnostics/points/ ║${NC}"
     echo -e "${BLUE}║                                          ║${NC}"
     echo -e "${BLUE}║  ${GREEN}1+2${BLUE} -> 监控 + 打点 (同时启动)              ║${NC}"
     echo -e "${BLUE}║                                          ║${NC}"

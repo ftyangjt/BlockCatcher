@@ -9,7 +9,7 @@ GLIM 里程计监控程序
   4. 记录异常事件到 CSV 文件
   5. 实时绘制并保存轨迹图
 
-输出目录: 默认保存在脚本所在目录的 path/ 下
+输出目录: 默认保存在仓库的 data/glim_diagnostics/path/
 用法:
   python3 glim_odom_monitor.py --output /path/to/output
 """
@@ -21,6 +21,7 @@ import sys
 import time
 from collections import deque
 from datetime import datetime
+from pathlib import Path
 from typing import Optional, Tuple
 
 import numpy as np
@@ -498,12 +499,11 @@ class GlimOdomMonitorNode(Node):
 #  主函数
 # ============================================================
 def main():
-    # 默认输出到脚本所在目录下的 path/
-    script_dir = os.path.dirname(os.path.abspath(__file__))
+    output_dir = Path(__file__).resolve().parents[3] / "data/glim_diagnostics/path"
 
     parser = argparse.ArgumentParser(description="GLIM 里程计监控程序")
-    parser.add_argument("--output", "-o", default=os.path.join(script_dir, "path"),
-                        help=f"输出目录 (默认: {os.path.join(script_dir, 'path')})")
+    parser.add_argument("--output", "-o", default=str(output_dir),
+                        help=f"输出目录 (默认: {output_dir})")
     parser.add_argument("--pose-topic", default="/glim_ros/pose_corrected",
                         help="GLIM 位姿话题 (默认: /glim_ros/pose_corrected)")
     parser.add_argument("--window-size", type=int, default=50,

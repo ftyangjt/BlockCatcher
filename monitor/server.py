@@ -10,20 +10,64 @@ import time
 import uuid
 
 from aiohttp import web
+import yaml
 
 
 STREAMS = ('rgb', 'depth', 'overlay')
 REPORT_FIELDS = ('confidence', 'bbox_xyxy', 'area_ratio',
-                 'position_odom_m', 'surface_normal_odom')
+                 'position_map_m', 'surface_normal_map', 'position_odom_m', 'surface_normal_odom')
 SURFACE_FIELDS = ('position_camera_m', 'surface_normal_camera',
                   'normal_inlier_fraction', 'depth_pixel_count')
+CONFIG_ROOT = Path(__file__).resolve().parents[1] / 'config'
+
+
+def map_point(value):
+    return isinstance(value, list) and len(value) == 3 and all(
+        type(coord) in (int, float) and math.isfinite(coord) for coord in value
+    )
+
+
+def ros_stamp(value):
+    if not isinstance(value, dict):
+        return None
+    sec, nsec = value.get('sec'), value.get('nanosec')
+    if type(sec) is int and sec >= 0 and type(nsec) is int and 0 <= nsec < 1_000_000_000:
+        return sec + nsec / 1e9
+    return None
+
+
+def load_building_layout(path):
+    config = yaml.safe_load(path.read_text(encoding='utf-8'))
+    if not isinstance(config, dict) or config.get('frame_id') != 'map' or config.get('unit') != 'meter':
+        raise ValueError('Building spots must use the map frame in meters')
+    size = config['building_spot_size']
+    if type(size) not in (float, int) or not math.isfinite(size) or size <= 0:
+        raise ValueError('Invalid building spot size')
+    spots = []
+    for name, spot in config['building_spots'].items():
+        point, level, zone = spot['position'], spot['level'], spot['zone']
+        if not isinstance(name, str) or not map_point(point) or level not in ('L1', 'L2') \
+                or zone not in ('red', 'blue', 'shared'):
+            raise ValueError(f'Invalid building spot {name!r}')
+        spots.append(dict(id=name, position=point, level=level, zone=zone))
+    platforms = []
+    for level in ('L1', 'L2'):
+        points = [spot['position'] for spot in spots if spot['level'] == level]
+        side = config['platform_size_m'][level]
+        if not points or type(side) not in (float, int) or not math.isfinite(side) or side < size:
+            raise ValueError(f'Invalid {level} platform layout')
+        # Each platform's four corner spots define its center on the site map.
+        center = [(min(axis) + max(axis)) / 2 for axis in zip(*points)]
+        platforms.append(dict(level=level, position=center, size_m=side))
+    return dict(frame_id='map', spot_size_m=size, platforms=platforms, spots=spots)
 
 
 class State:
-    def __init__(self, depth_max_m=6.0):
+    def __init__(self, depth_max_m=6.0, building_layout=None):
         self.started = time.monotonic()
         self.run_id = str(uuid.uuid4())
-        keys = ('lidar', 'imu', 'pose', 'odom_pose', 'camera_cubes', 'odom_cubes', *STREAMS)
+        keys = ('lidar', 'imu', 'pose', 'odom_pose', 'camera_cubes', 'map_cubes', 'odom_cubes',
+                'building_spots', *STREAMS)
         self.events = {key: deque(maxlen=2500) for key in keys}
         self.last = {}
         self.pose = None
@@ -33,6 +77,8 @@ class State:
         self.reports = {}
         self.images = {}
         self.depth_max_m = depth_max_m
+        self.building_layout = building_layout
+        self.building_report = None
 
     def observe(self, key, now=None):
         now = time.monotonic() if now is None else now
@@ -85,6 +131,35 @@ class State:
         self.images[key] = (jpeg, dict(seq=seq, width=width, height=height))
         self.observe(key)
 
+    def building_states(self, payload):
+        layout = self.building_layout
+        if layout is None:
+            return
+        try:
+            report = json.loads(payload)
+            if report['frame_id'] != layout['frame_id'] or report['building_spot_size'] != layout['spot_size_m']:
+                return
+            by_id = {slot['id']: slot for slot in report['slots']}
+            observed = {}
+            message_stamp = ros_stamp(report['stamp'])
+            if report['stamp'] is not None and message_stamp is None:
+                return
+            for spot in layout['spots']:
+                slot = by_id[spot['id']]
+                if (slot['nominal_position_m'] != spot['position'] or slot['level'] != spot['level']
+                        or slot['zone'] != spot['zone']):
+                    return
+                present = slot['present']
+                if present is not None and type(present) is not bool:
+                    return
+                point = slot.get('position_map_m')
+                observed[spot['id']] = dict(present=present, position_map_m=point if map_point(point) else None,
+                                           last_observed_at=ros_stamp(slot.get('last_observed_stamp')))
+        except (KeyError, TypeError, ValueError):
+            return
+        self.building_report = dict(stamp=message_stamp, slots=observed)
+        self.observe('building_spots')
+
     def snapshot(self, now=None):
         now = time.monotonic() if now is None else now
         status = {}
@@ -96,6 +171,7 @@ class State:
         return dict(run_id=self.run_id, seq=self.seq, uptime_s=now-self.started,
                     pose=self.pose, odom_pose=self.odom_pose, odom_seq=self.odom_seq, status=status,
                     images={key: item[1] for key, item in self.images.items()}, reports=dict(self.reports),
+                    building_layout=self.building_layout, building_report=self.building_report,
                     depth_max_m=self.depth_max_m,
                     stamp_age_s=time.time()-self.pose['stamp'] if self.pose else None)
 
@@ -103,11 +179,12 @@ class State:
 def create_app(state):
     app = web.Application()
     async def index(request):
-        return web.FileResponse(Path(__file__).with_name('index.html'))
+        return web.FileResponse(Path(__file__).with_name('index.html'), headers={'Cache-Control': 'no-cache'})
     async def snapshot(request):
-        return web.json_response(state.snapshot())
+        return web.json_response(state.snapshot(), headers={'Cache-Control': 'no-store'})
     async def asset(request):
-        return web.FileResponse(Path(__file__).with_name(request.match_info['name']))
+        return web.FileResponse(Path(__file__).with_name(request.match_info['name']),
+                                headers={'Cache-Control': 'no-cache'})
     async def image(request):
         item = state.images.get(request.match_info['stream'])
         if item is None:
@@ -144,14 +221,22 @@ async def run(args):
     from cv_bridge import CvBridge, CvBridgeError
     import numpy as np
     import rclpy
-    from rclpy.qos import qos_profile_sensor_data
+    from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
     from sensor_msgs.msg import PointCloud2, Imu, Image
     from geometry_msgs.msg import PoseStamped
     from nav_msgs.msg import Odometry
     from std_msgs.msg import String
     rclpy.init()
     node = rclpy.create_node('blockcatcher_position_monitor')
-    state = State(args.depth_max_m)
+    try:
+        local_layout = CONFIG_ROOT / 'local/building_spots.yaml'
+        layout_path = (local_layout if local_layout.exists()
+                       else CONFIG_ROOT / 'defaults/building_spots.yaml')
+        layout = load_building_layout(layout_path)
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, yaml.YAMLError) as error:
+        node.get_logger().warning(f'Cannot load building spot layout: {error}')
+        layout = None
+    state = State(args.depth_max_m, layout)
     bridge = CvBridge()
 
     def encode_frame(key, message):
@@ -185,10 +270,15 @@ async def run(args):
                 (PoseStamped, '/glim_ros/pose_corrected', state.position),
                 (Odometry, '/glim_ros/odom', lambda msg: state.position(msg, 'odom_pose')),
                 (String, '/cube_seg/instances', lambda msg: state.detections('camera_cubes', msg.data)),
+                (String, '/cube_seg/instances_map', lambda msg: state.detections('map_cubes', msg.data)),
                 (String, '/cube_seg/instances_odom', lambda msg: state.detections('odom_cubes', msg.data)),
                 (Image, args.rgb_topic, lambda msg: encode_frame('rgb', msg)),
                 (Image, args.depth_topic, lambda msg: encode_frame('depth', msg)),
                 (Image, args.overlay_topic, lambda msg: encode_frame('overlay', msg))]]
+    subs.append(node.create_subscription(
+        String, '/cube_seg/slot_states', lambda msg: state.building_states(msg.data),
+        QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+    ))
     runner = web.AppRunner(create_app(state))
     try:
         await runner.setup()

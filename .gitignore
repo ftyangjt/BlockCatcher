@@ -4,5 +4,6 @@
 /.deps/
 /.cache/
 __pycache__/
-/.*//config/local/
+/config/local/
+*.swp
 /data/

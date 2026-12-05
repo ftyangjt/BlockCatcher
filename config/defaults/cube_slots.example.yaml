@@ -1,0 +1,12 @@
+# Copy to cube_slots.yaml. Replace these example coordinates with measured map positions.
+cube_seg:
+  ros__parameters:
+    confidence: 0.35
+
+cube_slot_tracker:
+  ros__parameters:
+    slot_ids: ["A", "B"]
+    # Flattened XYZ triples in meters, in slot_ids order. Use floating-point values.
+    slot_positions_map_m: [1.0, 0.3, 0.15, 1.5, -0.3, 0.15]
+    match_tolerance_m: 0.10
+    empty_confirmation_frames: 3

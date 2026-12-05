@@ -123,7 +123,6 @@ void RvizViewer::odometry_new_frame(const EstimationFrame::ConstPtr& new_frame, 
   const Eigen::Vector3d v_odom_imu = new_frame->v_world_imu;
 
   const Eigen::Isometry3d T_lidar_imu = new_frame->T_lidar_imu;
-  const Eigen::Quaterniond quat_lidar_imu(T_lidar_imu.linear());
   const Eigen::Isometry3d T_imu_lidar = T_lidar_imu.inverse();
 
   // Covariances
@@ -280,15 +279,16 @@ void RvizViewer::odometry_new_frame(const EstimationFrame::ConstPtr& new_frame, 
 
     // IMU -> LiDAR
     if (publish_imu2lidar) {
+      const Eigen::Quaterniond quat_imu_lidar(T_imu_lidar.linear());
       trans.header.frame_id = imu_frame_id;
       trans.child_frame_id = lidar_frame_id;
-      trans.transform.translation.x = T_lidar_imu.translation().x();
-      trans.transform.translation.y = T_lidar_imu.translation().y();
-      trans.transform.translation.z = T_lidar_imu.translation().z();
-      trans.transform.rotation.x = quat_lidar_imu.x();
-      trans.transform.rotation.y = quat_lidar_imu.y();
-      trans.transform.rotation.z = quat_lidar_imu.z();
-      trans.transform.rotation.w = quat_lidar_imu.w();
+      trans.transform.translation.x = T_imu_lidar.translation().x();
+      trans.transform.translation.y = T_imu_lidar.translation().y();
+      trans.transform.translation.z = T_imu_lidar.translation().z();
+      trans.transform.rotation.x = quat_imu_lidar.x();
+      trans.transform.rotation.y = quat_imu_lidar.y();
+      trans.transform.rotation.z = quat_imu_lidar.z();
+      trans.transform.rotation.w = quat_imu_lidar.w();
       tf_broadcaster->sendTransform(trans);
     }
   }

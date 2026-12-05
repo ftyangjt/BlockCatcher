@@ -7,6 +7,8 @@ data_files = [
     ("share/cube_seg/launch", ["launch/demo.launch.py"]),
     ("share/cube_seg/demo", ["demo/cubes.png"]),
     ("share/cube_seg/release", ["release/README.md", "release/infer.py"]),
+    ("share/cube_seg/release/nano640",
+     ["release/nano640/best.xml", "release/nano640/best.bin", "release/nano640/metadata.yaml"]),
 ]
 for variant in ("general", "specialist"):
     directory = f"release/cube_seg_{variant}"

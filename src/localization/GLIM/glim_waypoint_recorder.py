@@ -7,7 +7,7 @@ GLIM 里程计打点程序 (交互式 YAML 记录)
   2. 等待用户在终端输入 "yes" 后记录当前点的坐标和位姿
   3. 所有打点数据保存为 YAML 格式文件
 
-输出目录: 默认保存在脚本所在目录的 points/ 下
+输出目录: 默认保存在仓库的 data/glim_diagnostics/points/
 
 用法:
   python3 glim_waypoint_recorder.py --output /path/to/output
@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 import numpy as np
@@ -305,12 +306,11 @@ def interactive_loop(node: WaypointRecorderNode):
 #  主函数
 # ============================================================
 def main():
-    # 默认输出到脚本所在目录下的 points/
-    script_dir = os.path.dirname(os.path.abspath(__file__))
+    output_dir = Path(__file__).resolve().parents[3] / "data/glim_diagnostics/points"
 
     parser = argparse.ArgumentParser(description="GLIM 里程计打点程序")
-    parser.add_argument("--output", "-o", default=os.path.join(script_dir, "points"),
-                        help=f"输出目录 (默认: {os.path.join(script_dir, 'points')})")
+    parser.add_argument("--output", "-o", default=str(output_dir),
+                        help=f"输出目录 (默认: {output_dir})")
     parser.add_argument("--pose-topic", default="/glim_ros/pose_corrected",
                         help="GLIM 位姿话题 (默认: /glim_ros/pose_corrected)")
     parser.add_argument("--output-file", default=None,
