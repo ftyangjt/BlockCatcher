@@ -182,6 +182,7 @@ function updateDetections() {
 }
 
 const buildingLabels = { occupied: "有方块", free: "空位", unknown: "待观测", stale: "已过期" };
+const buildingObservationMaxAgeSeconds = 30;
 const zoneLabels = { red: "红方", blue: "蓝方", shared: "公共区" };
 
 function positionOnBuildingMap(node, point) {
@@ -264,7 +265,7 @@ function createBuildingLayout(layout) {
 function buildingStatus(report, observed, feedAge) {
   if (observed?.present == null || observed.last_observed_at == null || report.stamp == null) return "unknown";
   const age = Math.max(0, report.stamp - observed.last_observed_at) + feedAge;
-  if (age >= 2) return "stale";
+  if (age >= buildingObservationMaxAgeSeconds) return "stale";
   return observed.present ? "occupied" : "free";
 }
 

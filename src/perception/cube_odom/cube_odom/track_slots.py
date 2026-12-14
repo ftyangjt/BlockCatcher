@@ -204,10 +204,12 @@ class CubeSlotTracker(Node):
         pixels = project_pixels(points, info)
         if not np.all(np.isfinite(pixels)):
             return False
-        left, top = np.floor(pixels.min(axis=0)).astype(int)
-        right, bottom = np.ceil(pixels.max(axis=0)).astype(int)
-        if left < 0 or top < 0 or right >= info.width or bottom >= info.height:
+        minimum = pixels.min(axis=0)
+        maximum = pixels.max(axis=0)
+        if np.any(minimum < 0) or np.any(maximum > (info.width - 1, info.height - 1)):
             return False
+        left, top = np.floor(minimum).astype(int)
+        right, bottom = np.ceil(maximum).astype(int)
         if any(x0 <= right and x1 >= left and y0 <= bottom and y1 >= top for x0, y0, x1, y1 in boxes):
             return False
         if building:

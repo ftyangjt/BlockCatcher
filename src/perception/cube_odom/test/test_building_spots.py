@@ -68,6 +68,15 @@ class BuildingSpotTest(unittest.TestCase):
             self.tracker.on_report(message)
             self.assertIs(slot["present"], None if sec < 3 else False)
 
+    def test_extreme_projection_skips_depth_sampling(self):
+        slot = self.tracker.slots[0]
+        camera = np.array(slot["nominal_position_m"]) + [0.0, 0.0, 0.8]
+        observation = (camera, np.diag([1.0, -1.0, -1.0]), SimpleNamespace(width=640, height=480),
+                       np.full((480, 640), 0.8))
+        pixels = np.array([[320.0, 240.0], [1e25, 1e25]])
+        with patch("cube_odom.track_slots.project_pixels", return_value=pixels), np.errstate(invalid="raise"):
+            self.assertFalse(self.tracker.is_clear(slot, observation, []))
+
     def test_custom_point_mode_keeps_its_distance_tolerance(self):
         tracker = make_tracker(slot_ids=["custom"], slot_positions_map_m=[1.0, 2.0, 0.6])
         self.assertEqual(tracker.matching_slot((1.0, 2.0, 0.65))[1], 0)
