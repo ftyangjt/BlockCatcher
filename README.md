@@ -4,6 +4,21 @@ BlockCatcher 在 ROS 2 Humble 上使用 Livox MID-360 进行实时里程计和�
 使用 Intel RealSense D455 检测立方体，并在浏览器中查看 RGB-D、检测结果和轨迹。
 默认构建面向 Ubuntu 22.04 x86_64，使用 CPU。
 
+## 仓库结构
+
+| 目录 | 内容 |
+| --- | --- |
+| [`src/drivers/`](src/drivers/) | Livox 雷达驱动、SDK 和深度相机演示 |
+| [`src/localization/`](src/localization/) | GLIM 里程计与建图 |
+| [`src/perception/`](src/perception/) | 立方体分割、地图坐标转换与建塔区域状态跟踪 |
+| [`monitor/`](monitor/) | 浏览器监测页面与服务端 |
+| [`config/defaults/`](config/defaults/) | 版本控制中的默认配置 |
+| [`scripts/`](scripts/) | 构建、环境设置与节点启动脚本 |
+| [`docs/`](docs/) | 安装、网络配置与运行说明 |
+
+`config/local/` 用于本机配置覆盖。`data/` 存放地图与诊断输出，
+`build/`、`install/` 和 `log/` 由工作区构建生成。这些目录已由 Git 忽略。
+
 ## 安装与构建
 
 安装 ROS、项目依赖和 Livox SDK 后，在仓库根目录构建工作区。[安装与验证](docs/INSTALL.md)
