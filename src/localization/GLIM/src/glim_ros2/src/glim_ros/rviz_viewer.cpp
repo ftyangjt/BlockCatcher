@@ -60,6 +60,9 @@ std::vector<GenericTopicSubscription::Ptr> RvizViewer::create_subscriptions(rclc
   tf_buffer = std::make_unique<tf2_ros::Buffer>(node.get_clock());
   tf_listener = std::make_unique<tf2_ros::TransformListener>(*tf_buffer);
   tf_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(node);
+  if (publish_imu2lidar) {
+    static_tf_broadcaster = std::make_unique<tf2_ros::StaticTransformBroadcaster>(node);
+  }
 
   rmw_qos_profile_t map_qos_profile = {
     RMW_QOS_POLICY_HISTORY_KEEP_LAST,
@@ -277,19 +280,23 @@ void RvizViewer::odometry_new_frame(const EstimationFrame::ConstPtr& new_frame, 
     trans.transform.rotation.w = quat_world_odom.w();
     tf_broadcaster->sendTransform(trans);
 
-    // IMU -> LiDAR
-    if (publish_imu2lidar) {
-      const Eigen::Quaterniond quat_imu_lidar(T_imu_lidar.linear());
-      trans.header.frame_id = imu_frame_id;
-      trans.child_frame_id = lidar_frame_id;
-      trans.transform.translation.x = T_imu_lidar.translation().x();
-      trans.transform.translation.y = T_imu_lidar.translation().y();
-      trans.transform.translation.z = T_imu_lidar.translation().z();
-      trans.transform.rotation.x = quat_imu_lidar.x();
-      trans.transform.rotation.y = quat_imu_lidar.y();
-      trans.transform.rotation.z = quat_imu_lidar.z();
-      trans.transform.rotation.w = quat_imu_lidar.w();
-      tf_broadcaster->sendTransform(trans);
+    // The rigid IMU-to-LiDAR extrinsic is valid at every sensor timestamp.
+    if (static_tf_broadcaster) {
+      std::call_once(imu2lidar_published, [&] {
+        const Eigen::Quaterniond quat_imu_lidar(T_imu_lidar.linear());
+        geometry_msgs::msg::TransformStamped extrinsic;
+        extrinsic.header.stamp = stamp;
+        extrinsic.header.frame_id = imu_frame_id;
+        extrinsic.child_frame_id = lidar_frame_id;
+        extrinsic.transform.translation.x = T_imu_lidar.translation().x();
+        extrinsic.transform.translation.y = T_imu_lidar.translation().y();
+        extrinsic.transform.translation.z = T_imu_lidar.translation().z();
+        extrinsic.transform.rotation.x = quat_imu_lidar.x();
+        extrinsic.transform.rotation.y = quat_imu_lidar.y();
+        extrinsic.transform.rotation.z = quat_imu_lidar.z();
+        extrinsic.transform.rotation.w = quat_imu_lidar.w();
+        static_tf_broadcaster->sendTransform(extrinsic);
+      });
     }
   }
 

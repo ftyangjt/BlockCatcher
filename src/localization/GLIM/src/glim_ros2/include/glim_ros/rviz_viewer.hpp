@@ -2,11 +2,13 @@
 
 #include <any>
 #include <atomic>
+#include <mutex>
 #include <thread>
 #include <chrono>
 
 #include <rclcpp/rclcpp.hpp>
 #include <tf2_ros/buffer.h>
+#include <tf2_ros/static_transform_broadcaster.h>
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/transform_broadcaster.h>
 
@@ -55,6 +57,8 @@ private:
   std::unique_ptr<tf2_ros::Buffer> tf_buffer;
   std::unique_ptr<tf2_ros::TransformListener> tf_listener;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster;
+  std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster;
+  std::once_flag imu2lidar_published;
 
   rclcpp::Time last_globalmap_pub_time;
 

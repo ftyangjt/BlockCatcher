@@ -11,7 +11,7 @@
   参考 https://github.com/hku-mars/FAST_LIO/blob/main/config/mid360.yaml 中的 MID-360 外参，
   FAST-LIO 定义为 LiDAR 在 IMU 中的位姿，GLIM 定义相反，因此对平移取反（旋转为单位阵）。
   这是型号参考值，静止观测不能代替动态外参标定。
-- TF：`map -> odom -> livox_frame -> livox/lidar`。
+- `map -> odom -> livox_frame` 通过 `/tf` 随位姿更新。固定外参 `livox_frame -> livox/lidar` 通过 `/tf_static` 发布。
 
 静止时 OVERLAP 关键帧策略可能不生成完整子地图，因此 `/glim_ros/map` 暂无消息属预期；
 可以查看 `/glim_ros/points`、`/glim_ros/pose_corrected`、`/glim_ros/odom`。
